@@ -46,11 +46,22 @@ class BlendView @JvmOverloads constructor(
             invalidate()
             return
         }
-        val w = bitmap.width
-        val h = bitmap.height
-        val c1 = bitmap.getPixel(w / 4, h / 4)
-        val c2 = bitmap.getPixel((w * 3) / 4, h / 3)
-        val c3 = bitmap.getPixel(w / 2, (h * 3) / 4)
+        val readable = if (bitmap.config == Bitmap.Config.HARDWARE) {
+            bitmap.copy(Bitmap.Config.ARGB_8888, false)
+        } else {
+            bitmap
+        } ?: run {
+            colorPrimary = Color.rgb(42, 46, 62)
+            colorSecondary = Color.rgb(24, 26, 36)
+            colorAccent = Color.rgb(92, 68, 110)
+            invalidate()
+            return
+        }
+        val w = readable.width
+        val h = readable.height
+        val c1 = readable.getPixel(w / 4, h / 4)
+        val c2 = readable.getPixel((w * 3) / 4, h / 3)
+        val c3 = readable.getPixel(w / 2, (h * 3) / 4)
 
         colorPrimary = darkenForBackdrop(c1)
         colorSecondary = darkenForBackdrop(c2)

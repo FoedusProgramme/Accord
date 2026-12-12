@@ -25,9 +25,12 @@ import uk.akane.libphonograph.items.EXTRA_ARTIST_ID
 import uk.akane.libphonograph.items.EXTRA_AUTHOR
 import uk.akane.libphonograph.items.EXTRA_CD_TRACK_NUMBER
 import uk.akane.libphonograph.items.EXTRA_MODIFIED_DATE
+import uk.akane.libphonograph.items.EXTRA_PATH
 import uk.akane.libphonograph.items.FileNode
 import uk.akane.libphonograph.items.Genre
 import uk.akane.libphonograph.items.Playlist
+import uk.akane.libphonograph.items.addDate
+import uk.akane.libphonograph.items.albumId
 import uk.akane.libphonograph.manipulator.PlaylistSerializer
 import java.io.File
 
@@ -187,6 +190,7 @@ object SimpleReader {
                         if (year != null) putInt(EXTRA_ALBUM_YEAR, year)
                         if (author != null) putString(EXTRA_AUTHOR, author)
                         if (cdTrackInt != null) putInt(EXTRA_CD_TRACK_NUMBER, cdTrackInt)
+                        if (path.isNotEmpty()) putString(EXTRA_PATH, path)
                     }
 
                     val metadata = MediaMetadata.Builder()

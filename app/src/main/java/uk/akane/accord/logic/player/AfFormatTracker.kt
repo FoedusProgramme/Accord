@@ -83,10 +83,14 @@ class AfFormatTracker(
 
     // TODO why do we have to reflect on app code, there must be a better solution
     private fun DefaultAudioSink.getAudioTrack(): AudioTrack? {
-        val cls = javaClass
-        val field = cls.getDeclaredField("audioTrack")
-        field.isAccessible = true
-        return field.get(this) as AudioTrack?
+        return runCatching {
+            val audioOutputField = DefaultAudioSink::class.java.getDeclaredField("audioOutput")
+            audioOutputField.isAccessible = true
+            val audioOutput = audioOutputField.get(this) ?: return null
+            val audioTrackField = audioOutput.javaClass.getDeclaredField("audioTrack")
+            audioTrackField.isAccessible = true
+            audioTrackField.get(audioOutput) as? AudioTrack
+        }.getOrNull()
     }
 
     private fun runOnPlaybackHandler(action: () -> Unit) {

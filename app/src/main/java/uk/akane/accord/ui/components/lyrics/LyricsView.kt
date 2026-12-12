@@ -14,6 +14,8 @@ class LyricsView @JvmOverloads constructor(
 ) : ViewGroup(context, attrs, defStyleAttr) {
     val contentPaddingTop = 160.dp.px.roundToInt()
 
+    var onLineClickListener: ((Long) -> Unit)? = null
+
     fun update(lyrics: Lyrics) {
         forEach { child: View ->
             child as LyricsLineView
@@ -23,9 +25,11 @@ class LyricsView @JvmOverloads constructor(
         val deviceHeight = resources.displayMetrics.heightPixels.toFloat()
         lyrics.lyrics.forEachIndexed { index, line ->
             val view = LyricsLineView(context, line)
+            view.onLineClickListener = onLineClickListener
             view.setAnimations(index, 0f, deviceHeight)
             addView(view)
         }
+        requestLayout()
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -42,7 +46,8 @@ class LyricsView @JvmOverloads constructor(
         }
         if (isNotEmpty()) {
             val lastChild = getChildAt(childCount - 1)
-            layoutHeight += rootView.height - contentPaddingTop - lastChild.measuredHeight
+            val rootH = rootView.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+            layoutHeight += (rootH - contentPaddingTop - lastChild.measuredHeight).coerceAtLeast(0)
         }
 
         setMeasuredDimension(width, layoutHeight)

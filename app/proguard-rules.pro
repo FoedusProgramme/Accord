@@ -22,6 +22,9 @@
 
 # reflection by AfFormatTracker, PostAmpAudioSink
 -keepclassmembernames class androidx.media3.exoplayer.audio.DefaultAudioSink {
+    private androidx.media3.exoplayer.audio.AudioOutput audioOutput;
+    private boolean stoppedAudioOutput;
+}
+-keepclassmembernames class androidx.media3.exoplayer.audio.AudioTrackAudioOutput {
     private android.media.AudioTrack audioTrack;
-    private boolean stoppedAudioTrack;
 }

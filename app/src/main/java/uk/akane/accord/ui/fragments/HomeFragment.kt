@@ -193,7 +193,8 @@ class HomeFragment : Fragment() {
 
     override fun onHiddenChanged(hidden: Boolean) {
         super.onHiddenChanged(hidden)
-        if (!hidden) updateGreeting()
+        if (!::navigationBar.isInitialized) return
+        if (!hidden && ::greetingText.isInitialized) updateGreeting()
         navigationBar.onVisibilityChangedFromFragment(hidden)
     }
 }

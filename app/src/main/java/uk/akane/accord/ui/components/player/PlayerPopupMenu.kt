@@ -138,7 +138,7 @@ object PlayerPopupMenu {
                             is uk.akane.accord.logic.player.SemanticLyrics.SyncedLyrics ->
                                 sem.text.joinToString("\n") { it.text }
                             is uk.akane.accord.logic.player.SemanticLyrics.UnsyncedLyrics ->
-                                sem.text.joinToString("\n") { it.first }
+                                sem.unsyncedText.joinToString("\n") { it.first }
                         }
                     }
                     if (lyricsText.isNullOrBlank()) {
@@ -156,8 +156,10 @@ object PlayerPopupMenu {
             .addMenuEntry(resources, R.drawable.ic_album, R.string.popup_go_to_album) {
                 if (activity != null && currentItem != null) {
                     val albumTitle = currentItem.mediaMetadata.albumTitle?.toString()
-                    val albumArtist = currentItem.mediaMetadata.albumArtist?.toString()
-                        ?: currentItem.mediaMetadata.artist?.toString()
+                        ?.trim()?.ifEmpty { null } ?: "(Unknown Album)"
+                    val albumArtist = (currentItem.mediaMetadata.artist?.toString()
+                        ?: currentItem.mediaMetadata.albumArtist?.toString())
+                        ?.trim()?.ifEmpty { null } ?: "(Unknown Artist)"
                     activity.collapsePlayerPanel()
                     activity.fragmentSwitcherView.addFragmentToCurrentStack(
                         AlbumDetailFragment.newInstance(albumTitle, albumArtist)

@@ -12,6 +12,7 @@ const val EXTRA_ARTIST_ID = "artist_id"
 const val EXTRA_AUTHOR = "author"
 const val EXTRA_CD_TRACK_NUMBER = "cd_track_number"
 const val EXTRA_MODIFIED_DATE = "modified_date"
+const val EXTRA_PATH = "path"
 
 inline val MediaMetadata.addDate: Long?
     get() = extras?.getLong(EXTRA_ADD_DATE, -1L)?.takeIf { it >= 0L }
@@ -33,6 +34,9 @@ inline val MediaMetadata.cdTrackNumber: Int?
 
 inline val MediaMetadata.modifiedDate: Long?
     get() = extras?.getLong(EXTRA_MODIFIED_DATE, -1L)?.takeIf { it >= 0L }
+
+inline val MediaMetadata.filePath: String?
+    get() = extras?.getString(EXTRA_PATH)
 
 interface Item {
     val id: Long?

@@ -137,7 +137,9 @@ class PlaylistDetailFragment : SwitcherPostponeFragment() {
 
     override fun onHiddenChanged(hidden: Boolean) {
         super.onHiddenChanged(hidden)
-        navigationBar.onVisibilityChangedFromFragment(hidden)
+        if (::navigationBar.isInitialized) {
+            navigationBar.onVisibilityChangedFromFragment(hidden)
+        }
     }
 
     private fun resolvePlaylist(playlists: List<Playlist>): Playlist? {

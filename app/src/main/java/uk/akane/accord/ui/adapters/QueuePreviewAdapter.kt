@@ -11,6 +11,8 @@ import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.RecyclerView
 import coil3.load
+import coil3.request.error
+import coil3.request.fallback
 import uk.akane.accord.R
 import uk.akane.accord.logic.dp
 import uk.akane.accord.ui.components.QueueBlendView
@@ -77,6 +79,8 @@ class QueuePreviewAdapter(
 
         holder.cover.load(item.mediaItem.mediaMetadata.artworkUri) {
             size(54.dp.px.toInt(), 54.dp.px.toInt())
+            error(R.drawable.default_cover)
+            fallback(R.drawable.default_cover)
         }
 
         holder.blendView.setup(targetView)

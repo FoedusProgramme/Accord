@@ -48,6 +48,7 @@ import org.jetbrains.annotations.Contract
 import uk.akane.accord.Accord
 import uk.akane.accord.BuildConfig
 import uk.akane.accord.R
+import uk.akane.libphonograph.items.EXTRA_PATH
 import uk.akane.accord.logic.utils.CalculationUtils.lerp
 import uk.akane.accord.logic.utils.UiUtils
 import uk.akane.cupertino.widget.utils.AnimationUtils
@@ -413,14 +414,28 @@ fun MediaItem.getUri(): Uri? {
 }
 
 fun MediaItem.getFile(): File? {
-    return getUri()?.toFile()
+    val uri = getUri()
+    if (uri?.scheme == ContentResolver.SCHEME_FILE) {
+        return uri.toFile()
+    }
+    val path = mediaMetadata.extras?.getString(EXTRA_PATH)
+    if (!path.isNullOrBlank()) {
+        return File(path)
+    }
+    return null
 }
 
-fun MediaItem.getBitrate(): Int? {
+fun MediaItem.getBitrate(context: Context? = null): Int? {
     val retriever = MediaMetadataRetriever()
     return try {
-        val filePath = getFile()?.path ?: return null
-        retriever.setDataSource(filePath)
+        val filePath = getFile()?.path
+        if (filePath != null) {
+            retriever.setDataSource(filePath)
+        } else {
+            val uri = getUri() ?: return null
+            if (context == null) return null
+            retriever.setDataSource(context, uri)
+        }
         retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)
             ?.toIntOrNull()
     } catch (e: Exception) {

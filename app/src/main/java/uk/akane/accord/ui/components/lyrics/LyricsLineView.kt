@@ -112,7 +112,7 @@ class LyricsLineView internal constructor(
 
         val text = line.text
         val layoutWidth = MeasureSpec.getSize(widthMeasureSpec)
-        val textWidth = layoutWidth - hP * 2
+        val textWidth = (layoutWidth - hP * 2).coerceAtLeast(1)
 
         Log.d("TAG", "tl: ${text.length}, $textWidth")
 
@@ -161,8 +161,12 @@ class LyricsLineView internal constructor(
         canvas.restoreToCount(count)
     }
 
+    var onLineClickListener: ((Long) -> Unit)? = null
+
     override fun performClick(): Boolean {
-        // GlobalPlayer.seekTo(line.timestamp)
+        if (line.timestamp >= 0L) {
+            onLineClickListener?.invoke(line.timestamp)
+        }
         super.performClick()
         return true
     }

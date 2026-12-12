@@ -75,7 +75,9 @@ class GenresFragment : SwitcherPostponeFragment() {
 
     override fun onHiddenChanged(hidden: Boolean) {
         super.onHiddenChanged(hidden)
-        navigationBar.onVisibilityChangedFromFragment(hidden)
+        if (::navigationBar.isInitialized) {
+            navigationBar.onVisibilityChangedFromFragment(hidden)
+        }
     }
 
     private inner class GenreListAdapter : RecyclerView.Adapter<GenreListAdapter.ViewHolder>() {

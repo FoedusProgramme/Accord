@@ -10,6 +10,7 @@ import android.content.pm.ResolveInfo
 import android.media.AudioManager
 import android.media.MediaRouter2
 import android.os.Build
+import android.provider.Settings
 import android.util.AttributeSet
 import android.util.Log
 import android.view.View
@@ -33,6 +34,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.session.MediaController
+import androidx.media3.session.SessionResult
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -41,11 +43,15 @@ import coil3.imageLoader
 import coil3.request.Disposable
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
+import coil3.request.error
+import coil3.request.fallback
 import coil3.size.Scale
 import coil3.toBitmap
+import com.google.common.util.concurrent.Futures
 import uk.akane.accord.R
 import uk.akane.accord.logic.dp
 import uk.akane.accord.logic.player.AppleMusicFeatures
+import uk.akane.accord.logic.services.PlaybackService
 import uk.akane.accord.logic.inverseLerp
 import uk.akane.accord.logic.playOrPause
 import uk.akane.accord.logic.setTextAnimation
@@ -240,11 +246,24 @@ class FullPlayer @JvmOverloads constructor(
 
         fadingEdgeLayout.visibility = GONE
         queueContainer.visibility = INVISIBLE
-        lyricsViewModel = LyricsViewModel(context)
+        lyricsViewModel = LyricsViewModel(context).apply {
+            attach(
+                view = fadingEdgeLayout,
+                positionProvider = { instance?.currentPosition ?: 0L },
+                onSeek = { timestamp ->
+                    instance?.seekTo(timestamp)
+                }
+            )
+            setSemanticLyrics(PlaybackService.instanceForWidgetAndLyricsOnly?.lyrics)
+        }
 
         lyricsBtn.setOnClickListener {
             fadingEdgeLayout.visibility = VISIBLE
-            lyricsViewModel?.onViewCreated(fadingEdgeLayout)
+            lyricsViewModel?.attach(
+                view = fadingEdgeLayout,
+                positionProvider = { instance?.currentPosition ?: 0L },
+                onSeek = { timestamp -> instance?.seekTo(timestamp) }
+            )
             lyricsBtn.visibility = GONE
         }
 
@@ -326,25 +345,32 @@ class FullPlayer @JvmOverloads constructor(
 
         coverSimpleImageView.doOnLayout {
             Log.d(TAG, "csi: ${coverSimpleImageView.left}, ${coverSimpleImageView.top}")
-            floatingPanelLayout.setupTransitionImageView(
-                coverSimpleImageView.width,
-                coverSimpleImageView.height,
-                coverSimpleImageView.left,
-                coverSimpleImageView.top,
-                AppCompatResources.getDrawable(context, R.drawable.default_cover)!!.toBitmap()
-            )
+            if (coverSimpleImageView.width > 0 && coverSimpleImageView.height > 0) {
+                floatingPanelLayout.setupTransitionImageView(
+                    coverSimpleImageView.width,
+                    coverSimpleImageView.height,
+                    coverSimpleImageView.left,
+                    coverSimpleImageView.top,
+                    AppCompatResources.getDrawable(context, R.drawable.default_cover)!!.toBitmap()
+                )
+            }
 
             updateTransitionTargetForContentType(contentType)
+            if (lastDisposable == null && instance?.currentMediaItem != null) {
+                loadCoverForImageView()
+            }
         }
 
         listOverlayButton.setOnClickListener {
-            Log.d(
-                TAG,
-                "ContentType: ${if (listOverlayButton.isChecked) ContentType.NORMAL else ContentType.PLAYLIST}"
-            )
-            contentType =
-                if (listOverlayButton.isChecked) ContentType.NORMAL else ContentType.PLAYLIST
-            listOverlayButton.toggle()
+            val nextType = if (listOverlayButton.isChecked) ContentType.PLAYLIST else ContentType.NORMAL
+            Log.d(TAG, "ContentType: $nextType")
+            contentType = nextType
+        }
+
+        captionOverlayButton.setOnClickListener {
+            val nextType = if (captionOverlayButton.isChecked) ContentType.LYRICS else ContentType.NORMAL
+            Log.d(TAG, "ContentType: $nextType")
+            contentType = nextType
         }
 
         queueRepeatButton.setOnClickListener {
@@ -374,7 +400,17 @@ class FullPlayer @JvmOverloads constructor(
         }
 
         airplayOverlayButton.setOnClickListener {
+            airplayOverlayButton.isChecked = false
             startSystemMediaControl()
+        }
+
+        activity.controllerViewModel.customCommandListeners.addCallback(activity.lifecycle) { _, command, _ ->
+            if (command.customAction == PlaybackService.SERVICE_GET_LYRICS) {
+                lyricsViewModel?.setSemanticLyrics(PlaybackService.instanceForWidgetAndLyricsOnly?.lyrics)
+                Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            } else {
+                Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED))
+            }
         }
 
         activity.controllerViewModel.addControllerCallback(activity.lifecycle) { _, _ ->
@@ -411,7 +447,11 @@ class FullPlayer @JvmOverloads constructor(
 
             finalTranslationX = 32.dp.px - coverSimpleImageView.left
             finalTranslationY = (20 - 18).dp.px
-            finalScale = 74.dp.px / coverSimpleImageView.height
+            finalScale = if (coverSimpleImageView.height > 0) {
+                74.dp.px / coverSimpleImageView.height
+            } else {
+                1F
+            }
         }
 
         updateVolumeSlider()
@@ -420,22 +460,22 @@ class FullPlayer @JvmOverloads constructor(
     private fun startSystemMediaControl() {
         if (Build.VERSION.SDK_INT >= 34) {
             val mediaRouter2 = MediaRouter2.getInstance(context)
-            val tag = mediaRouter2.showSystemOutputSwitcher()
-            if (!tag) {
-                Toast.makeText(context, R.string.media_control_text_error, Toast.LENGTH_SHORT)
-                    .show()
-            }
-        } else {
-            val intent = Intent().apply {
-                action = "com.android.systemui.action.LAUNCH_MEDIA_OUTPUT_DIALOG"
-                setPackage("com.android.systemui")
-                putExtra("package_name", context.packageName)
-            }
-            val tag = startNativeMediaDialog(intent)
-            if (!tag) {
-                Toast.makeText(context, R.string.media_control_text_error, Toast.LENGTH_SHORT)
-                    .show()
-            }
+            val opened = runCatching { mediaRouter2.showSystemOutputSwitcher() }.getOrDefault(false)
+            if (opened) return
+        }
+        val intent = Intent().apply {
+            action = "com.android.systemui.action.LAUNCH_MEDIA_OUTPUT_DIALOG"
+            setPackage("com.android.systemui")
+            putExtra("package_name", context.packageName)
+        }
+        if (startNativeMediaDialog(intent)) return
+
+        val fallbackOpened = runCatching {
+            context.startActivity(Intent(Settings.Panel.ACTION_VOLUME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            true
+        }.getOrDefault(false)
+        if (!fallbackOpened) {
+            Toast.makeText(context, R.string.media_control_text_error, Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -465,14 +505,15 @@ class FullPlayer @JvmOverloads constructor(
     private val queueStartFraction = 1F / 1.2F
 
     private fun updateTransitionTargetForContentType(value: ContentType) {
-        val targetView = if (value == ContentType.PLAYLIST) {
+        val isOverlay = value == ContentType.PLAYLIST || value == ContentType.LYRICS
+        val targetView = if (isOverlay) {
             fullPlayerToolbar.getCoverView()
         } else {
             coverSimpleImageView
         }
-        val lockCornerRadius = value == ContentType.PLAYLIST
+        val lockCornerRadius = isOverlay
         val targetRadius = if (lockCornerRadius) queueCoverRadius else 0F
-        val targetElevation = if (value == ContentType.PLAYLIST) null else initialElevation
+        val targetElevation = if (isOverlay) null else initialElevation
 
         val update = {
             floatingPanelLayout.updateTransitionTarget(
@@ -676,7 +717,25 @@ class FullPlayer @JvmOverloads constructor(
         ellipsisButton.alpha = lerp(1F, 0F, quickFraction)
 
         fullPlayerToolbar.animateFade(fraction)
-        animateQueuePanel(fraction)
+        when (contentType) {
+            ContentType.PLAYLIST -> animateQueuePanel(fraction)
+            ContentType.LYRICS -> animateLyricsPanel(fraction)
+            ContentType.NORMAL -> {
+                if (queueContainer.visibility == VISIBLE) animateQueuePanel(fraction)
+                if (fadingEdgeLayout.visibility == VISIBLE) animateLyricsPanel(fraction)
+            }
+        }
+    }
+
+    private fun animateLyricsPanel(fraction: Float) {
+        val lyricsFraction = inverseLerp(queueStartFraction, 1F, fraction, clamp = true)
+        if (lyricsFraction <= 0F) {
+            fadingEdgeLayout.visibility = GONE
+            fadingEdgeLayout.alpha = 0F
+            return
+        }
+        fadingEdgeLayout.visibility = VISIBLE
+        fadingEdgeLayout.alpha = lyricsFraction
     }
 
     private fun resolveQueueEnterOffset(): Float {
@@ -790,7 +849,7 @@ class FullPlayer @JvmOverloads constructor(
     }
 
     override fun onSlide(value: Float) {
-        if (contentType == ContentType.PLAYLIST) {
+        if (contentType == ContentType.PLAYLIST || contentType == ContentType.LYRICS) {
             fullPlayerToolbar.getCoverView().alpha = if (value >= 1F) 1F else 0F
         }
     }
@@ -799,16 +858,45 @@ class FullPlayer @JvmOverloads constructor(
 
     private var contentType = ContentType.NORMAL
         set(value) {
+            val previous = field
+            field = value
             when (value) {
                 ContentType.LYRICS -> {
-                    // TODO
+                    listOverlayButton.isChecked = false
+                    queueContainer.visibility = INVISIBLE
+                    fadingEdgeLayout.visibility = VISIBLE
+                    fadingEdgeLayout.bringToFront()
+                    lyricsViewModel?.setSemanticLyrics(
+                        PlaybackService.instanceForWidgetAndLyricsOnly?.lyrics
+                    )
+                    if (previous == ContentType.PLAYLIST) {
+                        transformationFraction = 1F
+                        animateCoverChange(1F)
+                        updateTransitionTargetForContentType(ContentType.LYRICS)
+                    } else {
+                        fadingEdgeLayout.alpha = 0F
+                        AnimationUtils.createValAnimator(
+                            transformationFraction, 1F,
+                            duration = MID_DURATION,
+                            doOnEnd = { updateTransitionTargetForContentType(ContentType.LYRICS) }
+                        ) {
+                            transformationFraction = it
+                            animateCoverChange(it)
+                        }
+                    }
                 }
 
                 ContentType.NORMAL -> {
+                    listOverlayButton.isChecked = false
+                    captionOverlayButton.isChecked = false
                     AnimationUtils.createValAnimator(
                         transformationFraction, 0F,
                         duration = MID_DURATION,
-                        doOnEnd = { updateTransitionTargetForContentType(ContentType.NORMAL) }
+                        doOnEnd = {
+                            queueContainer.visibility = INVISIBLE
+                            fadingEdgeLayout.visibility = GONE
+                            updateTransitionTargetForContentType(ContentType.NORMAL)
+                        }
                     ) {
                         transformationFraction = it
                         animateCoverChange(it)
@@ -817,21 +905,27 @@ class FullPlayer @JvmOverloads constructor(
 
                 ContentType.PLAYLIST -> {
                     captionOverlayButton.isChecked = false
+                    fadingEdgeLayout.visibility = GONE
                     queueContainer.visibility = VISIBLE
-                    queueContainer.translationY = queueEnterOffset
-                    setQueueChildrenAlpha(0F)
                     queueContainer.bringToFront()
-                    AnimationUtils.createValAnimator(
-                        transformationFraction, 1F,
-                        duration = MID_DURATION,
-                        doOnEnd = { updateTransitionTargetForContentType(ContentType.PLAYLIST) }
-                    ) {
-                        transformationFraction = it
-                        animateCoverChange(it)
+                    if (previous == ContentType.LYRICS) {
+                        transformationFraction = 1F
+                        animateCoverChange(1F)
+                        updateTransitionTargetForContentType(ContentType.PLAYLIST)
+                    } else {
+                        queueContainer.translationY = queueEnterOffset
+                        setQueueChildrenAlpha(0F)
+                        AnimationUtils.createValAnimator(
+                            transformationFraction, 1F,
+                            duration = MID_DURATION,
+                            doOnEnd = { updateTransitionTargetForContentType(ContentType.PLAYLIST) }
+                        ) {
+                            transformationFraction = it
+                            animateCoverChange(it)
+                        }
                     }
                 }
             }
-            field = value
             updateTransitionTargetForContentType(value)
         }
 
@@ -857,6 +951,7 @@ class FullPlayer @JvmOverloads constructor(
             )
             updateProgressDisplay()
             syncFavoriteButtonsForCurrentItem()
+            lyricsViewModel?.setSemanticLyrics(PlaybackService.instanceForWidgetAndLyricsOnly?.lyrics)
             if (mediaItem != null) {
                 AppleMusicFeatures.recordPlayedSong(context, mediaItem)
             }
@@ -897,6 +992,8 @@ class FullPlayer @JvmOverloads constructor(
                     data(mediaItem?.mediaMetadata?.artworkUri)
                     size(coverSimpleImageView.width, coverSimpleImageView.height)
                     scale(Scale.FILL)
+                    error(R.drawable.default_cover)
+                    fallback(R.drawable.default_cover)
                     target(onSuccess = {
                         val drawable = it.asDrawable(context.resources)
                         blendView.setImageBitmap(it.toBitmap())
@@ -906,6 +1003,7 @@ class FullPlayer @JvmOverloads constructor(
                         floatingPanelLayout.setPreviewCover(drawable)
                     }, onError = {
                         val drawable = it?.asDrawable(context.resources)
+                            ?: AppCompatResources.getDrawable(context, R.drawable.default_cover)
                         blendView.setImageBitmap(it?.toBitmap())
                         coverSimpleImageView.setImageDrawable(drawable)
                         fullPlayerToolbar.setImageViewCover(drawable)
@@ -938,9 +1036,9 @@ class FullPlayer @JvmOverloads constructor(
             animate = !firstTime
         )
         if (isPlaying) {
-            controllerButton.playAnimation(false)
+            controllerButton.playAnimation(toPausedState = false, animate = !firstTime)
         } else if (playbackState != Player.STATE_BUFFERING) {
-            controllerButton.playAnimation(true)
+            controllerButton.playAnimation(toPausedState = true, animate = !firstTime)
         }
         if (isPlaying) {
             startPositionUpdates()

@@ -64,6 +64,15 @@ class SimpleImageView @JvmOverloads constructor(
 
     fun getStrokeWidth(): Float = strokeWidthPx
 
+    fun setStroke(width: Float, color: Int) {
+        val clampedWidth = width.coerceAtLeast(0f)
+        if (strokeWidthPx != clampedWidth || strokePaint.color != color) {
+            strokeWidthPx = clampedWidth
+            strokePaint.color = color
+            invalidate()
+        }
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (strokeWidthPx > 0f) {

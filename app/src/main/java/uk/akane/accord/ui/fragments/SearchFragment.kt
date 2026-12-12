@@ -214,7 +214,9 @@ class SearchFragment : Fragment() {
 
     override fun onHiddenChanged(hidden: Boolean) {
         super.onHiddenChanged(hidden)
-        navigationBar.onVisibilityChangedFromFragment(hidden)
+        if (::navigationBar.isInitialized) {
+            navigationBar.onVisibilityChangedFromFragment(hidden)
+        }
     }
 
     private fun refreshDetailedSearchResults() {
@@ -298,13 +300,16 @@ class SearchFragment : Fragment() {
             is SearchEntry.AlbumResult -> {
                 exitSearchMode()
                 mainActivity.fragmentSwitcherView.addFragmentToCurrentStack(
-                    AlbumDetailFragment.newInstance(entry.album.title, entry.album.albumArtist)
+                    AlbumDetailFragment.newInstance(
+                        entry.album.title ?: "(Unknown Album)",
+                        entry.album.albumArtist ?: "(Unknown Artist)"
+                    )
                 )
             }
             is SearchEntry.ArtistResult -> {
                 exitSearchMode()
                 mainActivity.fragmentSwitcherView.addFragmentToCurrentStack(
-                    ArtistDetailFragment.newInstance(entry.artist.title)
+                    ArtistDetailFragment.newInstance(entry.artist.title ?: "(Unknown Artist)")
                 )
             }
             is SearchEntry.GenreResult -> {
@@ -635,7 +640,9 @@ class SearchFragment : Fragment() {
                     holder.subtitle.text = if (artist.isNotBlank()) "Album · $artist" else "Album"
                 }
                 is SearchEntry.ArtistResult -> {
-                    holder.cover.load(entry.artist.cover) {
+                    val art = entry.artist.albumList.firstOrNull()?.cover
+                        ?: entry.artist.songList.firstOrNull()?.mediaMetadata?.artworkUri
+                    holder.cover.load(art) {
                         crossfade(true)
                         size(120, 120)
                     }

@@ -5,7 +5,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.media.AudioDeviceInfo
 import android.media.AudioTrack
 import androidx.media3.common.util.Log
 import androidx.core.content.ContextCompat
@@ -93,11 +92,6 @@ class PostAmpAudioSink(
 				mySetAudioSessionId(audioSessionId)
 				listener.onAudioSessionIdChanged(audioSessionId)
 			}
-
-			override fun onRoutingChanged(router: AudioTrack, routedDevice: AudioDeviceInfo?) {
-				myOnRoutingChanged(router, routedDevice)
-				listener.onRoutingChanged(router, routedDevice)
-			}
 		})
 	}
 
@@ -139,10 +133,6 @@ class PostAmpAudioSink(
 		}
 	}
 
-	private fun myOnRoutingChanged(router: AudioTrack, routedDevice: AudioDeviceInfo?) {
-		// TODO
-	}
-
 	private fun onAudioTrackPlayStateChanging() {
 		// TODO
 	}
@@ -180,23 +170,32 @@ class PostAmpAudioSink(
 		return ret
 	}
 
-	private val audioTrackField by lazy {
-		DefaultAudioSink::class.java.getDeclaredField("audioTrack").apply {
-			isAccessible = true
-		}
+	private val audioOutputField by lazy {
+		runCatching {
+			DefaultAudioSink::class.java.getDeclaredField("audioOutput").apply {
+				isAccessible = true
+			}
+		}.getOrNull()
 	}
 
-	private val audioTrackStoppedField by lazy {
-		DefaultAudioSink::class.java.getDeclaredField("stoppedAudioTrack").apply {
-			isAccessible = true
-		}
+	private val audioOutputStoppedField by lazy {
+		runCatching {
+			DefaultAudioSink::class.java.getDeclaredField("stoppedAudioOutput").apply {
+				isAccessible = true
+			}
+		}.getOrNull()
 	}
 
 	private fun DefaultAudioSink.getAudioTrack(): AudioTrack? {
-		return audioTrackField.get(this) as AudioTrack?
+		val output = audioOutputField?.get(this) ?: return null
+		return runCatching {
+			output.javaClass.getDeclaredField("audioTrack").apply {
+				isAccessible = true
+			}.get(output) as? AudioTrack
+		}.getOrNull()
 	}
 
 	private fun DefaultAudioSink.isAudioTrackStopped(): Boolean {
-		return audioTrackStoppedField.get(this) as Boolean
+		return audioOutputStoppedField?.get(this) as? Boolean ?: false
 	}
 }

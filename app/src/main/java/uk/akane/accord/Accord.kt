@@ -2,7 +2,11 @@ package uk.akane.accord
 
 import android.app.Application
 import android.content.ContentUris
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
 import android.media.ThumbnailUtils
+import android.os.Build
 import android.provider.MediaStore
 import android.util.Log
 import android.util.Size
@@ -29,6 +33,8 @@ import okio.source
 import org.lsposed.hiddenapibypass.LSPass
 import uk.akane.accord.logic.hasScopedStorageWithMediaTypes
 import uk.akane.libphonograph.Constants
+import uk.akane.libphonograph.items.albumId
+import uk.akane.libphonograph.items.filePath
 import uk.akane.libphonograph.reader.FlowReader
 import uk.akane.libphonograph.utils.MiscUtils
 import java.io.File
@@ -146,6 +152,35 @@ class Accord : Application(), SingletonImageLoader.Factory {
                         )
                     }
                 })
+                add(Fetcher.Factory { data, options, _ ->
+                    if (data !is Uri) return@Factory null
+                    if (data.scheme != "content" || data.authority != "media") return@Factory null
+                    if (data.path?.contains("/audio/albumart/") != true) return@Factory null
+                    return@Factory Fetcher {
+                        val androidUri = android.net.Uri.parse(data.toString())
+                        val directBitmap = runCatching {
+                            options.context.contentResolver.openInputStream(androidUri)?.use { input ->
+                                BitmapFactory.decodeStream(input)
+                            }
+                        }.getOrNull()
+                        if (directBitmap != null) {
+                            return@Fetcher ImageFetchResult(directBitmap.asImage(), true, DataSource.DISK)
+                        }
+
+                        val albumId = androidUri.lastPathSegment?.toLongOrNull()
+                        val reqW = options.size.width.pxOrElse { 512 }.coerceAtLeast(64)
+                        val reqH = options.size.height.pxOrElse { 512 }.coerceAtLeast(64)
+                        val resolved = albumId?.let { resolveAlbumSongSource(it) }
+                        if (resolved != null) {
+                            val (songUri, filePath) = resolved
+                            val bmp = loadAlbumBitmap(songUri, filePath, reqW, reqH)
+                            if (bmp != null) {
+                                return@Fetcher ImageFetchResult(bmp.asImage(), true, DataSource.DISK)
+                            }
+                        }
+                        throw IOException("No album art found")
+                    }
+                })
             }
             .run {
                 if (!BuildConfig.DEBUG) this else
@@ -173,5 +208,65 @@ class Accord : Application(), SingletonImageLoader.Factory {
                     })
             }
             .build()
+    }
+
+    private fun resolveAlbumSongSource(albumId: Long): Pair<android.net.Uri, String?>? {
+        val fromFlow = reader.songListFlow.value.firstOrNull { it.mediaMetadata.albumId == albumId }
+        val flowUri = fromFlow?.localConfiguration?.uri
+        if (flowUri != null) {
+            return flowUri to fromFlow.mediaMetadata.filePath
+        }
+        return runCatching {
+            contentResolver.query(
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.DATA),
+                "${MediaStore.Audio.Media.ALBUM_ID} = ?",
+                arrayOf(albumId.toString()),
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val id = cursor.getLong(cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID))
+                    val path = cursor.getString(cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DATA))
+                    ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id) to path
+                } else null
+            }
+        }.getOrNull()
+    }
+
+    private fun loadAlbumBitmap(
+        songUri: android.net.Uri,
+        filePath: String?,
+        reqWidth: Int,
+        reqHeight: Int
+    ): Bitmap? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching {
+                return contentResolver.loadThumbnail(songUri, Size(reqWidth, reqHeight), null)
+            }
+        }
+        val embedded = runCatching {
+            val retriever = MediaMetadataRetriever()
+            try {
+                if (!filePath.isNullOrBlank()) {
+                    retriever.setDataSource(filePath)
+                } else {
+                    retriever.setDataSource(this, songUri)
+                }
+                retriever.embeddedPicture?.let { bytes ->
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                }
+            } finally {
+                retriever.release()
+            }
+        }.getOrNull()
+        if (embedded != null) return embedded
+
+        if (!filePath.isNullOrBlank()) {
+            val folderCover = File(filePath).parentFile?.let { MiscUtils.findBestCover(it) }
+            if (folderCover != null) {
+                return BitmapFactory.decodeFile(folderCover.absolutePath)
+            }
+        }
+        return null
     }
 }

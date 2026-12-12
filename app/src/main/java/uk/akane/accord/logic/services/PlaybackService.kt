@@ -248,7 +248,7 @@ class PlaybackService : MediaLibraryService(), MediaSessionService.Listener,
             MeiZuLyricsMediaNotificationProvider(this) { lastSentHighlightedLyric }
         )
         setForegroundServiceTimeoutMs(120000)
-        setShowNotificationForEmptyPlayer(SHOW_NOTIFICATION_FOR_EMPTY_PLAYER_AFTER_STOP_OR_ERROR)
+        setShowNotificationForIdlePlayer(SHOW_NOTIFICATION_FOR_IDLE_PLAYER_AFTER_STOP_OR_ERROR)
         if (mayThrowForegroundServiceStartNotAllowed()
             || mayThrowForegroundServiceStartNotAllowedMiui()
         ) {
@@ -336,11 +336,11 @@ class PlaybackService : MediaLibraryService(), MediaSessionService.Listener,
                     this, this::onAudioSinkInputFormatChanged,
                     afFormatTracker::setAudioSink
                 )
-                    .setPcmEncodingRestrictionLifted(
+                    .setEnableAudioFloatOutput(
                         prefs.getBooleanStrict("floatoutput", false)
                     )
                     .setEnableDecoderFallback(true)
-                    .setEnableAudioTrackPlaybackParams(true)
+                    .setEnableAudioOutputPlaybackParameters(true)
                     .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER),
                 GramophoneMediaSourceFactory(
                     DefaultDataSource.Factory(this),
@@ -496,7 +496,6 @@ class PlaybackService : MediaLibraryService(), MediaSessionService.Listener,
                         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
                     )
                 )
-                .setSystemUiPlaybackResumptionOptIn(true)
                 .build()
         controller = MediaBrowser.Builder(this, mediaSession!!.token).buildAsync().get()
         controller!!.addListener(this)
@@ -615,7 +614,6 @@ class PlaybackService : MediaLibraryService(), MediaSessionService.Listener,
         scope.cancel()
         mediaSession!!.player.stop()
         handler.removeCallbacks(timer)
-        mediaSession!!.setOptOutOfMediaButtonPlaybackResumption(controller!!.currentTimeline.isEmpty)
         proxy?.let {
             it.adapter.closeProfileProxy(BluetoothProfile.A2DP, it.a2dp)
         }
@@ -1077,17 +1075,17 @@ class PlaybackService : MediaLibraryService(), MediaSessionService.Listener,
     override fun onDeviceInfoChanged(deviceInfo: DeviceInfo) {
         if (deviceInfo.playbackType == DeviceInfo.PLAYBACK_TYPE_REMOTE) {
             handler.postDelayed({
-                setShowNotificationForEmptyPlayer(SHOW_NOTIFICATION_FOR_EMPTY_PLAYER_NEVER)
+                setShowNotificationForIdlePlayer(SHOW_NOTIFICATION_FOR_IDLE_PLAYER_NEVER)
             }, 2000) // TODO lol
         } else {
-            setShowNotificationForEmptyPlayer(SHOW_NOTIFICATION_FOR_EMPTY_PLAYER_AFTER_STOP_OR_ERROR)
+            setShowNotificationForIdlePlayer(SHOW_NOTIFICATION_FOR_IDLE_PLAYER_AFTER_STOP_OR_ERROR)
         }
     }
 
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         bitrate = null
         bitrateFetcher.launch {
-            bitrate = mediaItem?.getBitrate() // TODO subtract cover size
+            bitrate = mediaItem?.getBitrate(this@PlaybackService) // TODO subtract cover size
             this@PlaybackService.mediaSession?.broadcastCustomCommand(
                 SessionCommand(SERVICE_GET_AUDIO_FORMAT, Bundle.EMPTY),
                 Bundle.EMPTY
