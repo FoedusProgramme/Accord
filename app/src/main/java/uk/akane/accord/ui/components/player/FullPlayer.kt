@@ -10,12 +10,14 @@ import android.content.pm.ResolveInfo
 import android.media.AudioManager
 import android.media.MediaRouter2
 import android.os.Build
+import android.os.Bundle
 import android.provider.Settings
 import android.util.AttributeSet
 import android.util.Log
 import android.view.View
 import android.view.WindowInsets
 import android.widget.Button
+import android.widget.ImageView
 import android.widget.Toast
 import androidx.appcompat.content.res.AppCompatResources
 import androidx.constraintlayout.widget.ConstraintLayout
@@ -28,12 +30,14 @@ import androidx.core.view.marginLeft
 import androidx.core.view.marginRight
 import androidx.core.view.marginTop
 import androidx.core.view.updateLayoutParams
+import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import androidx.recyclerview.widget.ItemTouchHelper
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -47,10 +51,17 @@ import coil3.request.error
 import coil3.request.fallback
 import coil3.size.Scale
 import coil3.toBitmap
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.common.util.concurrent.Futures
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import uk.akane.accord.R
 import uk.akane.accord.logic.dp
 import uk.akane.accord.logic.player.AppleMusicFeatures
+import uk.akane.accord.logic.player.AudioFormatDetector
+import uk.akane.accord.logic.player.SmartMixes
 import uk.akane.accord.logic.services.PlaybackService
 import uk.akane.accord.logic.inverseLerp
 import uk.akane.accord.logic.playOrPause
@@ -105,6 +116,9 @@ class FullPlayer @JvmOverloads constructor(
     private var speakerFullHintView: OverlayHintView
     private var currentTimestampTextView: OverlayTextView
     private var leftTimestampTextView: OverlayTextView
+    private var audioQualityBadgeView: View
+    private var audioQualityIconView: ImageView
+    private var audioQualityTextView: OverlayTextView
     private var coverSimpleImageView: SimpleImageView
     private var titleTextView: OverlayTextView
     private var subtitleTextView: OverlayTextView
@@ -127,6 +141,10 @@ class FullPlayer @JvmOverloads constructor(
     private var queueItemTouchHelper: ItemTouchHelper? = null
 
     private var lyricsViewModel: LyricsViewModel? = null
+    private var audioFormatJob: Job? = null
+    private var currentFileBadge: AudioFormatDetector.AudioBadge? = null
+    private var currentAudioBadge: AudioFormatDetector.AudioBadge? = null
+    private var currentAudioFormats: AudioFormatDetector.AudioFormats? = null
     private val floatingPanelLayout: FloatingPanelLayout
         get() = parent as FloatingPanelLayout
 
@@ -177,6 +195,9 @@ class FullPlayer @JvmOverloads constructor(
         speakerFullHintView = findViewById(R.id.speaker_full_hint)
         currentTimestampTextView = findViewById(R.id.current_timestamp)
         leftTimestampTextView = findViewById(R.id.left_timeStamp)
+        audioQualityBadgeView = findViewById(R.id.audio_quality_badge)
+        audioQualityIconView = findViewById(R.id.audio_quality_icon)
+        audioQualityTextView = findViewById(R.id.audio_quality_text)
         coverSimpleImageView = findViewById(R.id.cover)
         titleTextView = findViewById(R.id.title)
         subtitleTextView = findViewById(R.id.subtitle)
@@ -312,8 +333,13 @@ class FullPlayer @JvmOverloads constructor(
                 currentTimestampTextView.translationX = -translationX
                 leftTimestampTextView.translationY = translationY
                 leftTimestampTextView.translationX = translationX
+                audioQualityBadgeView.translationY = translationY
             }
         })
+
+        audioQualityBadgeView.setOnClickListener {
+            showAudioQualityDialog()
+        }
 
         progressOverlaySlider.addValueChangeListener(object : OverlaySlider.ValueChangeListener {
             override fun onStartTracking(slider: OverlaySlider) {
@@ -405,11 +431,18 @@ class FullPlayer @JvmOverloads constructor(
         }
 
         activity.controllerViewModel.customCommandListeners.addCallback(activity.lifecycle) { _, command, _ ->
-            if (command.customAction == PlaybackService.SERVICE_GET_LYRICS) {
-                lyricsViewModel?.setSemanticLyrics(PlaybackService.instanceForWidgetAndLyricsOnly?.lyrics)
-                Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
-            } else {
-                Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED))
+            when (command.customAction) {
+                PlaybackService.SERVICE_GET_LYRICS -> {
+                    lyricsViewModel?.setSemanticLyrics(PlaybackService.instanceForWidgetAndLyricsOnly?.lyrics)
+                    Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+                PlaybackService.SERVICE_GET_AUDIO_FORMAT -> {
+                    queryLiveAudioFormat()
+                    Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                }
+                else -> {
+                    Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED))
+                }
             }
         }
 
@@ -951,9 +984,11 @@ class FullPlayer @JvmOverloads constructor(
             )
             updateProgressDisplay()
             syncFavoriteButtonsForCurrentItem()
+            refreshAudioQualityForCurrentItem(mediaItem)
             lyricsViewModel?.setSemanticLyrics(PlaybackService.instanceForWidgetAndLyricsOnly?.lyrics)
             if (mediaItem != null) {
                 AppleMusicFeatures.recordPlayedSong(context, mediaItem)
+                handleSmartSessionTransition(mediaItem)
             }
             if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
                 AppleMusicFeatures.consumeEndOfTrackSleepIfActive(instance)
@@ -971,6 +1006,122 @@ class FullPlayer @JvmOverloads constructor(
             lastDisposable = null
             updateProgressDisplay()
             updateFavoriteButtons(false)
+            clearAudioQualityBadge()
+        }
+    }
+
+    private fun clearAudioQualityBadge() {
+        audioFormatJob?.cancel()
+        audioFormatJob = null
+        currentFileBadge = null
+        currentAudioBadge = null
+        currentAudioFormats = null
+        audioQualityBadgeView.visibility = GONE
+    }
+
+    private fun refreshAudioQualityForCurrentItem(mediaItem: MediaItem?) {
+        audioFormatJob?.cancel()
+        currentAudioFormats = null
+        if (mediaItem == null) {
+            clearAudioQualityBadge()
+            return
+        }
+        val expectedId = mediaItem.mediaId
+        audioFormatJob = activity.lifecycleScope.launch {
+            val fileBadge = withContext(Dispatchers.IO) {
+                AudioFormatDetector.inspectMediaItem(context, mediaItem)
+            }
+            if (instance?.currentMediaItem?.mediaId != expectedId) return@launch
+            currentFileBadge = fileBadge
+            applyAudioBadge(fileBadge)
+            queryLiveAudioFormat()
+        }
+    }
+
+    private fun queryLiveAudioFormat() {
+        val controller = instance ?: return
+        val expectedId = controller.currentMediaItem?.mediaId ?: return
+        val future = runCatching {
+            controller.sendCustomCommand(
+                SessionCommand(PlaybackService.SERVICE_GET_AUDIO_FORMAT, Bundle.EMPTY),
+                Bundle.EMPTY
+            )
+        }.getOrNull() ?: return
+        future.addListener({
+            val result = runCatching { future.get() }.getOrNull() ?: return@addListener
+            if (result.resultCode != SessionResult.RESULT_SUCCESS) return@addListener
+            if (instance?.currentMediaItem?.mediaId != expectedId) return@addListener
+            val formats = AudioFormatDetector.parseAudioFormatsBundle(result.extras)
+            currentAudioFormats = formats
+            val info = AudioFormatDetector.detectAudioFormat(formats)
+            val mergedBadge = AudioFormatDetector.badgeFromFormatInfo(info, currentFileBadge)
+            if (mergedBadge != null) {
+                applyAudioBadge(mergedBadge)
+            }
+        }, ContextCompat.getMainExecutor(context))
+    }
+
+    private fun applyAudioBadge(badge: AudioFormatDetector.AudioBadge?) {
+        currentAudioBadge = badge
+        if (badge == null || badge.label.isBlank()) {
+            audioQualityBadgeView.visibility = GONE
+            return
+        }
+        audioQualityTextView.text = badge.label
+        when (badge.icon) {
+            AudioFormatDetector.BadgeIcon.LOSSLESS -> {
+                audioQualityIconView.setImageResource(R.drawable.ic_badge_lossless)
+                audioQualityIconView.visibility = VISIBLE
+            }
+            AudioFormatDetector.BadgeIcon.DOLBY -> {
+                audioQualityIconView.setImageResource(R.drawable.ic_badge_dolby)
+                audioQualityIconView.visibility = VISIBLE
+            }
+            AudioFormatDetector.BadgeIcon.NONE -> {
+                audioQualityIconView.visibility = GONE
+            }
+        }
+        audioQualityBadgeView.contentDescription = badge.label
+        audioQualityBadgeView.visibility = VISIBLE
+    }
+
+    private fun showAudioQualityDialog() {
+        val badge = currentAudioBadge ?: return
+        val signalPath = currentAudioFormats?.prettyToString(context)
+        val message = buildString {
+            append(badge.buildDetailSummary())
+            if (!signalPath.isNullOrBlank()) {
+                append("\n\n")
+                append(signalPath.trim())
+            }
+        }
+        MaterialAlertDialogBuilder(activity)
+            .setTitle(badge.label)
+            .setMessage(message)
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
+    }
+
+    private fun handleSmartSessionTransition(mediaItem: MediaItem) {
+        val session = SmartMixes.session ?: return
+        val controller = instance ?: return
+
+        val note = session.announcements.remove(mediaItem.mediaId)
+        if (!note.isNullOrBlank()) {
+            Toast.makeText(context, note, Toast.LENGTH_LONG).show()
+        }
+
+        val remaining = (controller.mediaItemCount - 1) - controller.currentMediaItemIndex
+        if (remaining <= 2) {
+            val allSongs = activity.reader.songListFlow.value
+            if (allSongs.isNotEmpty()) {
+                val currentQueue = (0 until controller.mediaItemCount).map { controller.getMediaItemAt(it) }
+                val more = SmartMixes.extendSession(session, currentQueue, allSongs, count = 6)
+                if (more.isNotEmpty()) {
+                    more.forEach { session.queuedIds.add(it.mediaId) }
+                    controller.addMediaItems(more)
+                }
+            }
         }
     }
 

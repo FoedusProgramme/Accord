@@ -15,7 +15,9 @@ import uk.akane.accord.setupwizard.adapters.SetupWizardViewPagerAdapter
 import uk.akane.accord.ui.MainActivity
 import uk.akane.cupertino.widget.utils.AnimationUtils
 
-class SetupWizardFragment(val onPermissionSuccessCallback: (() -> Unit)) : Fragment() {
+class SetupWizardFragment(
+    val onPermissionSuccessCallback: (() -> Unit)? = null
+) : Fragment() {
 
     private lateinit var viewPager2: ViewPager2
     private lateinit var viewPagerAdapter: SetupWizardViewPagerAdapter

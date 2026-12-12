@@ -17,6 +17,8 @@ import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import coil3.load
 import coil3.request.crossfade
+import coil3.request.error
+import coil3.request.fallback
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collectLatest
@@ -87,6 +89,8 @@ class PlaylistAdapter(
                 holder.cover.load(item.artworkUri) {
                     crossfade(true)
                     size(160.dp.px.toInt(), 160.dp.px.toInt())
+                    error(R.drawable.default_cover)
+                    fallback(R.drawable.default_cover)
                 }
             } else {
                 holder.cover.setImageResource(R.drawable.default_cover)

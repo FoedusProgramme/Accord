@@ -14,8 +14,9 @@ import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import coil3.load
 import coil3.request.crossfade
+import coil3.request.error
+import coil3.request.fallback
 import com.google.android.material.button.MaterialButton
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -88,16 +89,20 @@ class SongAdapter(
                 holder.cover?.load(item.mediaItem.mediaMetadata.artworkUri) {
                     crossfade(true)
                     size(62.dp.px.toInt(), 62.dp.px.toInt())
+                    error(R.drawable.default_cover)
+                    fallback(R.drawable.default_cover)
                 }
                 holder.title?.text = item.mediaItem.mediaMetadata.title
                 holder.subtitle?.text = item.mediaItem.mediaMetadata.artist
 
                 holder.itemView.setOnClickListener {
+                    if (songList.isEmpty()) return@setOnClickListener
+                    val startIndex = songList.indexOf(item.mediaItem).coerceAtLeast(0)
                     val mediaController = mainActivity.getPlayer()
                     mediaController?.apply {
                         setMediaItems(
                             songList,
-                            songList.indexOf(item.mediaItem),
+                            startIndex,
                             C.TIME_UNSET
                         )
                         prepare()
@@ -140,37 +145,36 @@ class SongAdapter(
         }
     }
 
-    private fun submitList(newList: List<MediaItem>) {
-        CoroutineScope(Dispatchers.Default).launch {
+    private suspend fun submitList(newList: List<MediaItem>) {
+        val oldList = list.toList()
+        val (items, newSongList, diffResult) = withContext(Dispatchers.Default) {
             val grouped = newList
                 .groupBy { it.mediaMetadata.title?.firstOrNull()?.uppercaseChar() ?: '#' }
                 .toSortedMap()
 
-            val items = mutableListOf<SongListItem>()
-            val newSongList = mutableListOf<MediaItem>()
+            val builtItems = mutableListOf<SongListItem>()
+            val builtSongs = mutableListOf<MediaItem>()
 
-            items.add(SongListItem.Control)
+            builtItems.add(SongListItem.Control)
             for ((key, tracks) in grouped) {
-                items.add(SongListItem.Header(key.toString()))
-                items.addAll(tracks.map {
-                    newSongList.add(it)
+                builtItems.add(SongListItem.Header(key.toString()))
+                builtItems.addAll(tracks.map {
+                    builtSongs.add(it)
                     SongListItem.Track(it)
                 })
             }
 
-            val diffResult = DiffUtil.calculateDiff(GenreDiffCallback(list, items))
-
-            withContext(Dispatchers.Main) {
-                list.clear()
-                list.addAll(items)
-
-                songList.clear()
-                songList.addAll(newSongList)
-
-                diffResult.dispatchUpdatesTo(this@SongAdapter)
-                recyclerView.post { onContentLoaded.invoke() }
-            }
+            Triple(builtItems, builtSongs, DiffUtil.calculateDiff(GenreDiffCallback(oldList, builtItems)))
         }
+
+        list.clear()
+        list.addAll(items)
+
+        songList.clear()
+        songList.addAll(newSongList)
+
+        diffResult.dispatchUpdatesTo(this@SongAdapter)
+        recyclerView.post { onContentLoaded.invoke() }
     }
 
     class GenreDiffCallback(

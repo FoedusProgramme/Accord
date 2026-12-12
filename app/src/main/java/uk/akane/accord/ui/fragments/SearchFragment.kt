@@ -28,6 +28,8 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import coil3.load
 import coil3.request.crossfade
+import coil3.request.error
+import coil3.request.fallback
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -625,6 +627,8 @@ class SearchFragment : Fragment() {
                     holder.cover.load(meta.artworkUri) {
                         crossfade(true)
                         size(120, 120)
+                        error(R.drawable.default_cover)
+                        fallback(R.drawable.default_cover)
                     }
                     holder.title.text = meta.title ?: "Unknown Track"
                     val artist = meta.artist?.toString().orEmpty()
@@ -634,6 +638,8 @@ class SearchFragment : Fragment() {
                     holder.cover.load(entry.album.cover) {
                         crossfade(true)
                         size(120, 120)
+                        error(R.drawable.default_cover)
+                        fallback(R.drawable.default_cover)
                     }
                     holder.title.text = entry.album.title ?: "Unknown Album"
                     val artist = entry.album.albumArtist.orEmpty()
@@ -645,6 +651,8 @@ class SearchFragment : Fragment() {
                     holder.cover.load(art) {
                         crossfade(true)
                         size(120, 120)
+                        error(R.drawable.default_cover)
+                        fallback(R.drawable.default_cover)
                     }
                     holder.title.text = entry.artist.title ?: "Unknown Artist"
                     holder.subtitle.text = "Artist · ${entry.artist.songList.size} songs"
@@ -654,6 +662,8 @@ class SearchFragment : Fragment() {
                     holder.cover.load(art) {
                         crossfade(true)
                         size(120, 120)
+                        error(R.drawable.default_cover)
+                        fallback(R.drawable.default_cover)
                     }
                     holder.title.text = entry.genre.title ?: "Genre"
                     holder.subtitle.text = "Genre · ${entry.genre.songList.size} songs"
@@ -663,6 +673,8 @@ class SearchFragment : Fragment() {
                     holder.cover.load(art) {
                         crossfade(true)
                         size(120, 120)
+                        error(R.drawable.default_cover)
+                        fallback(R.drawable.default_cover)
                     }
                     holder.title.text = entry.playlist.title ?: "Playlist"
                     holder.subtitle.text = "Playlist · ${entry.playlist.songList.size} songs"

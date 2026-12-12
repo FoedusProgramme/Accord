@@ -13,7 +13,8 @@ import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import coil3.load
 import coil3.request.crossfade
-import kotlinx.coroutines.CoroutineScope
+import coil3.request.error
+import coil3.request.fallback
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -59,6 +60,8 @@ class ArtistAdapter(
         holder.artistImage.load(item.artworkUri) {
             crossfade(true)
             size(160.dp.px.toInt(), 160.dp.px.toInt())
+            error(R.drawable.default_cover)
+            fallback(R.drawable.default_cover)
         }
 
         holder.artistName.text = item.name
@@ -77,8 +80,9 @@ class ArtistAdapter(
         val artistName: TextView = view.findViewById(R.id.artistName)
     }
 
-    private fun submitFromSongs(songs: List<MediaItem>) {
-        CoroutineScope(Dispatchers.Default).launch {
+    private suspend fun submitFromSongs(songs: List<MediaItem>) {
+        val oldList = list.toList()
+        val (newItems, diff) = withContext(Dispatchers.Default) {
             val artistMap = LinkedHashMap<String, MutableList<MediaItem>>()
 
             for (song in songs) {
@@ -87,7 +91,7 @@ class ArtistAdapter(
                 artistMap.getOrPut(safeArtist) { mutableListOf() }.add(song)
             }
 
-            val newItems = artistMap.entries
+            val builtItems = artistMap.entries
                 .map { (name, tracks) ->
                     ArtistItem(
                         name = name,
@@ -97,17 +101,15 @@ class ArtistAdapter(
                 }
                 .sortedBy { it.name.lowercase() }
 
-            val diff = DiffUtil.calculateDiff(
-                ArtistDiffCallback(list, newItems)
+            builtItems to DiffUtil.calculateDiff(
+                ArtistDiffCallback(oldList, builtItems)
             )
-
-            withContext(Dispatchers.Main) {
-                list.clear()
-                list.addAll(newItems)
-                diff.dispatchUpdatesTo(this@ArtistAdapter)
-                recyclerView.post { onContentLoaded.invoke() }
-            }
         }
+
+        list.clear()
+        list.addAll(newItems)
+        diff.dispatchUpdatesTo(this@ArtistAdapter)
+        recyclerView.post { onContentLoaded.invoke() }
     }
 
     class ArtistDiffCallback(

@@ -3,18 +3,28 @@ package uk.akane.accord.logic.player
 import android.content.Context
 import android.media.AudioDeviceInfo
 import android.media.AudioFormat
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.os.Build
+import android.os.Bundle
 import android.os.Parcelable
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.annotation.RequiresApi
+import androidx.core.os.BundleCompat
 import androidx.media3.common.C
 import androidx.media3.common.Format
+import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import kotlinx.parcelize.Parcelize
 import uk.akane.accord.R
+import uk.akane.accord.logic.getBitrate
+import uk.akane.accord.logic.getFile
+import java.io.File
+import java.io.RandomAccessFile
+import java.util.Locale
 
 object AudioFormatDetector {
     fun channelConfigToString(context: Context, format: Int?): String {
@@ -113,8 +123,9 @@ object AudioFormatDetector {
                 if ((format and AudioFormat.CHANNEL_OUT_FRONT_WIDE_RIGHT) != 0) {
                     str += context.getString(R.string.spk_channel_out_front_wide_right)
                 }
-                if (str.isEmpty())
-                    context.getString(R.string.spk_channel_invalid)
+                if (str.isEmpty()) {
+                    return context.getString(R.string.spk_channel_invalid)
+                }
                 str.joinToString(" | ")
             }
         }
@@ -485,15 +496,18 @@ object AudioFormatDetector {
     ): AudioFormatInfo? {
         if (f == null) return null
         val formats = f.downstreamFormat?.filter { it.first == C.TRACK_TYPE_AUDIO }
-        if (formats?.size != 1) return null
+        if (formats.isNullOrEmpty()) return null
         val format = formats.first().second
+        val sinkFormat = f.audioSinkInputFormat
         val sampleRate = format.sampleRate.takeIf { it != Format.NO_VALUE }
+            ?: sinkFormat?.sampleRate?.takeIf { it != Format.NO_VALUE }
         val bitDepth = getPcmBitDepth(format.pcmEncoding)
+            ?: sinkFormat?.pcmEncoding?.let { getPcmBitDepth(it) }
         val isLossless = isLosslessFormat(format.sampleMimeType)
-        val bitrate = if (isLossless != true)
-            format.bitrate.takeIf { it != Format.NO_VALUE }?.toLong() else null
+        val bitrate = format.bitrate.takeIf { it != Format.NO_VALUE && it > 0 }?.toLong()
         val spatialFormat = detectSpatialFormat(format)
         val sourceChannels = format.channelCount.takeIf { it != Format.NO_VALUE }
+            ?: sinkFormat?.channelCount?.takeIf { it != Format.NO_VALUE }
 
         val quality = determineQualityTier(
             sampleRate = sampleRate,
@@ -517,18 +531,34 @@ object AudioFormatDetector {
     }
 
     @OptIn(UnstableApi::class)
-    private fun isLosslessFormat(mimeType: String?): Boolean? = when (mimeType) {
+    private fun isLosslessFormat(mimeType: String?): Boolean? = when (mimeType?.lowercase(Locale.ROOT)) {
         MimeTypes.AUDIO_FLAC,
         MimeTypes.AUDIO_ALAC,
         MimeTypes.AUDIO_WAV,
         MimeTypes.AUDIO_RAW,
         MimeTypes.AUDIO_TRUEHD,
         MimeTypes.AUDIO_MIDI,
-        MimeTypes.AUDIO_EXOPLAYER_MIDI -> true
+        MimeTypes.AUDIO_EXOPLAYER_MIDI,
+        "audio/x-flac",
+        "audio/x-wav",
+        "audio/aiff",
+        "audio/x-aiff",
+        "audio/ape",
+        "audio/x-ape",
+        "audio/x-monkeys-audio",
+        "audio/wavpack",
+        "audio/x-wavpack",
+        "audio/dsd",
+        "audio/x-dsd",
+        "audio/dsf",
+        "audio/x-dsf",
+        "audio/dff",
+        "audio/x-dff" -> true
 
         // TODO distinguish lossless DTS-HD MA vs other lossy DTS-HD encoding schemes
         MimeTypes.AUDIO_DTS_HD, MimeTypes.AUDIO_DTS_X -> null
 
+        null -> null
         else -> false
     }
 
@@ -676,9 +706,13 @@ object AudioFormatDetector {
     ): AudioQuality = when {
         isLossless == false -> AudioQuality.LOSSY
 
-        // Hi-Res: 24bit+ and 96kHz+
-        bitDepth != null && sampleRate != null &&
-                bitDepth >= 24 && sampleRate >= 88200 -> AudioQuality.HIRES
+        mimeType?.lowercase(Locale.ROOT) in setOf(
+            "audio/dsd", "audio/x-dsd", "audio/dsf", "audio/x-dsf", "audio/dff", "audio/x-dff"
+        ) -> AudioQuality.HIRES
+
+        // Hi-Res: 24bit+ and 88.2kHz+, or lossless >= 88.2kHz when bit depth not yet reported
+        sampleRate != null && sampleRate >= 88200 &&
+                (bitDepth == null || bitDepth >= 24) && isLossless == true -> AudioQuality.HIRES
 
         // HD: >16bit at standard rates OR 16bit at high rates
         bitDepth != null && sampleRate != null &&
@@ -687,7 +721,9 @@ object AudioFormatDetector {
         // CD: 16bit at 44.1kHz
         bitDepth == 16 && sampleRate == 44100 -> AudioQuality.CD
 
-        // Fallback for non-standard combinations
+        // Fallback for non-standard lossless combinations
+        isLossless == true -> AudioQuality.HQ
+
         bitDepth != null && sampleRate != null -> AudioQuality.HQ
 
         mimeType == MimeTypes.AUDIO_EXOPLAYER_MIDI ||
@@ -695,4 +731,412 @@ object AudioFormatDetector {
 
         else -> AudioQuality.UNKNOWN
     }
+
+    enum class BadgeIcon {
+        NONE,
+        LOSSLESS,
+        DOLBY
+    }
+
+    data class AudioBadge(
+        val label: String,
+        val icon: BadgeIcon,
+        val codecName: String,
+        val sampleRateHz: Int? = null,
+        val bitDepth: Int? = null,
+        val channels: Int? = null,
+        val bitrateKbps: Int? = null,
+        val isLossless: Boolean = false,
+        val isSpatial: Boolean = false
+    ) {
+        fun buildDetailSummary(): String = buildString {
+            append("Quality: $label\n")
+            append("Codec: $codecName\n")
+            if (bitDepth != null && bitDepth > 0) {
+                append("Bit Depth: $bitDepth-bit\n")
+            }
+            if (sampleRateHz != null && sampleRateHz > 0) {
+                val khz = if (sampleRateHz % 1000 == 0) {
+                    "${sampleRateHz / 1000} kHz"
+                } else {
+                    String.format(Locale.US, "%.1f kHz", sampleRateHz / 1000.0)
+                }
+                append("Sample Rate: $khz ($sampleRateHz Hz)\n")
+            }
+            if (channels != null && channels > 0) {
+                val chDesc = when (channels) {
+                    1 -> "Mono (1.0)"
+                    2 -> "Stereo (2.0)"
+                    4 -> "Quadraphonic (4.0)"
+                    6 -> "5.1 Surround (6 ch)"
+                    7 -> "6.1 Surround (7 ch)"
+                    8 -> "7.1 Surround (8 ch)"
+                    else -> "$channels channels"
+                }
+                append("Channels: $chDesc\n")
+            }
+            if (bitrateKbps != null && bitrateKbps > 0) {
+                append("Bitrate: ~$bitrateKbps kbps")
+            }
+        }.trimEnd()
+    }
+
+    @OptIn(UnstableApi::class)
+    fun parseAudioFormatsBundle(extras: Bundle?): AudioFormats? {
+        if (extras == null || extras.isEmpty) return null
+        val fileBundles = BundleCompat.getParcelableArrayList(extras, "file_format", Bundle::class.java)
+        val downstream = fileBundles?.mapNotNull { b ->
+            val type = b.getInt("type", C.TRACK_TYPE_UNKNOWN)
+            val fmtBundle = b.getBundle("format") ?: return@mapNotNull null
+            type to Format.fromBundle(fmtBundle)
+        }
+        val sinkFormat = extras.getBundle("sink_format")?.let { Format.fromBundle(it) }
+        val trackFormats = BundleCompat.getParcelableArrayList(extras, "track_format", AudioTrackInfo::class.java)
+        val halFormat = BundleCompat.getParcelable(extras, "hal_format", AfFormatInfo::class.java)
+        val btInfo = BundleCompat.getParcelable(extras, "bt", BtCodecInfo::class.java)
+        if (downstream.isNullOrEmpty() && sinkFormat == null) return null
+        return AudioFormats(
+            downstreamFormat = downstream,
+            audioSinkInputFormat = sinkFormat,
+            audioTrackInfo = trackFormats,
+            halFormat = halFormat,
+            btCodecInfo = btInfo
+        )
+    }
+
+    @OptIn(UnstableApi::class)
+    fun badgeFromFormatInfo(
+        info: AudioFormatInfo?,
+        fallbackBadge: AudioBadge? = null
+    ): AudioBadge? {
+        if (info == null) return fallbackBadge
+        val bitDepth = info.bitDepth ?: fallbackBadge?.bitDepth
+        val sampleRate = info.sampleRate ?: fallbackBadge?.sampleRateHz
+        val channels = info.sourceChannels ?: fallbackBadge?.channels
+        val bitrateKbps = info.bitrate?.let { (it / 1000L).toInt() }?.takeIf { it > 0 }
+            ?: fallbackBadge?.bitrateKbps
+        val codec = prettyCodecName(info.mimeType, fallbackBadge?.codecName)
+        val lossless = info.isLossless ?: fallbackBadge?.isLossless ?: false
+
+        // Re-evaluate Hi-Res vs Lossless if fallback header parser knew exact native bit depth (e.g. 16-bit vs 24-bit FLAC)
+        val effectiveQuality = determineQualityTier(
+            sampleRate = sampleRate,
+            bitDepth = fallbackBadge?.bitDepth ?: info.bitDepth,
+            isLossless = lossless,
+            mimeType = info.mimeType
+        )
+
+        val (label, icon, isSpatial) = when (info.spatialFormat) {
+            SpatialFormat.DOLBY_EAC3_JOC,
+            SpatialFormat.DOLBY_AC4 -> Triple("Dolby Atmos", BadgeIcon.DOLBY, true)
+            SpatialFormat.DOLBY_TRUEHD -> Triple("Dolby TrueHD", BadgeIcon.DOLBY, true)
+            SpatialFormat.DOLBY_AC3,
+            SpatialFormat.DOLBY_EAC3 -> Triple("Dolby Audio", BadgeIcon.DOLBY, true)
+            SpatialFormat.DTS_UHD -> Triple("DTS:X", BadgeIcon.DOLBY, true)
+            SpatialFormat.DTS_HD -> Triple("DTS-HD", BadgeIcon.DOLBY, true)
+            SpatialFormat.DTS,
+            SpatialFormat.DTS_EXPRESS -> Triple("DTS", BadgeIcon.DOLBY, true)
+            SpatialFormat.SURROUND_7_1 -> Triple(
+                if (lossless) "7.1 Lossless" else "7.1 Surround",
+                if (lossless) BadgeIcon.LOSSLESS else BadgeIcon.DOLBY,
+                true
+            )
+            SpatialFormat.SURROUND_6_1 -> Triple(
+                if (lossless) "6.1 Lossless" else "6.1 Surround",
+                if (lossless) BadgeIcon.LOSSLESS else BadgeIcon.DOLBY,
+                true
+            )
+            SpatialFormat.SURROUND_5_1,
+            SpatialFormat.SURROUND_5_0 -> Triple(
+                if (lossless) "5.1 Lossless" else "5.1 Surround",
+                if (lossless) BadgeIcon.LOSSLESS else BadgeIcon.DOLBY,
+                true
+            )
+            SpatialFormat.QUAD -> Triple(
+                if (lossless) "Quad Lossless" else "Quad Surround",
+                if (lossless) BadgeIcon.LOSSLESS else BadgeIcon.NONE,
+                true
+            )
+            else -> when {
+                effectiveQuality == AudioQuality.HIRES -> Triple("Hi-Res Lossless", BadgeIcon.LOSSLESS, false)
+                lossless || effectiveQuality in setOf(AudioQuality.HD, AudioQuality.CD, AudioQuality.HQ) ->
+                    Triple("Lossless", BadgeIcon.LOSSLESS, false)
+                else -> Triple(codec, BadgeIcon.NONE, false)
+            }
+        }
+
+        return AudioBadge(
+            label = label,
+            icon = icon,
+            codecName = codec,
+            sampleRateHz = sampleRate,
+            bitDepth = fallbackBadge?.bitDepth ?: bitDepth,
+            channels = channels,
+            bitrateKbps = bitrateKbps,
+            isLossless = lossless,
+            isSpatial = isSpatial
+        )
+    }
+
+    fun inspectMediaItem(context: Context, mediaItem: MediaItem?): AudioBadge? {
+        if (mediaItem == null) return null
+        val file = mediaItem.getFile()
+        val ext = file?.extension?.lowercase(Locale.ROOT).orEmpty()
+
+        // Fast native header inspection for FLAC / WAV / DSD when local file is accessible
+        val flacHeader = if (ext == "flac" && file != null && file.canRead()) {
+            parseFlacStreamInfo(file)
+        } else null
+        val wavHeader = if ((ext == "wav" || ext == "wave") && file != null && file.canRead()) {
+            parseWavHeader(file)
+        } else null
+
+        var mime: String? = null
+        var sampleRate: Int? = flacHeader?.first ?: wavHeader?.first
+        var channels: Int? = flacHeader?.second ?: wavHeader?.second
+        var bitDepth: Int? = flacHeader?.third ?: wavHeader?.third
+        var bitrateKbps: Int? = null
+
+        val uri = mediaItem.localConfiguration?.uri
+        val extractor = MediaExtractor()
+        try {
+            when {
+                file != null && file.canRead() -> extractor.setDataSource(file.absolutePath)
+                uri != null -> extractor.setDataSource(context, uri, null)
+            }
+            for (i in 0 until extractor.trackCount) {
+                val trackFormat = extractor.getTrackFormat(i)
+                val trackMime = trackFormat.getString(MediaFormat.KEY_MIME) ?: continue
+                if (trackMime.startsWith("audio/")) {
+                    mime = trackMime
+                    if (sampleRate == null && trackFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                        sampleRate = trackFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                    }
+                    if (channels == null && trackFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                        channels = trackFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                    }
+                    if (trackFormat.containsKey(MediaFormat.KEY_BIT_RATE)) {
+                        bitrateKbps = (trackFormat.getInteger(MediaFormat.KEY_BIT_RATE) / 1000).takeIf { it > 0 }
+                    }
+                    if (bitDepth == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
+                        trackFormat.containsKey(MediaFormat.KEY_PCM_ENCODING)
+                    ) {
+                        bitDepth = when (trackFormat.getInteger(MediaFormat.KEY_PCM_ENCODING)) {
+                            AudioFormat.ENCODING_PCM_8BIT -> 8
+                            AudioFormat.ENCODING_PCM_16BIT -> 16
+                            AudioFormat.ENCODING_PCM_24BIT_PACKED -> 24
+                            AudioFormat.ENCODING_PCM_32BIT, AudioFormat.ENCODING_PCM_FLOAT -> 32
+                            else -> null
+                        }
+                    }
+                    break
+                }
+            }
+        } catch (_: Throwable) {
+            // Fall back to extension & MediaMetadataRetriever bitrate below
+        } finally {
+            runCatching { extractor.release() }
+        }
+
+        if (bitrateKbps == null) {
+            bitrateKbps = mediaItem.getBitrate(context)?.let { (it / 1000).takeIf { kbps -> kbps > 0 } }
+        }
+
+        val resolvedMime = mime ?: mimeFromExtension(ext)
+        val codec = prettyCodecName(resolvedMime, ext.uppercase(Locale.ROOT).ifBlank { null })
+        val isLossless = isLosslessFormat(resolvedMime) ?: (ext in LOSSLESS_EXTENSIONS)
+
+        val lowerMime = resolvedMime?.lowercase(Locale.ROOT).orEmpty()
+        val isDolbyAtmos = lowerMime == MimeTypes.AUDIO_E_AC3_JOC ||
+            lowerMime == MimeTypes.AUDIO_AC4 ||
+            ext == "ac4" || ext == "atmos"
+        val isDolbyTrueHd = lowerMime == MimeTypes.AUDIO_TRUEHD || ext == "thd" || ext == "truehd"
+        val isDolbyAudio = lowerMime == MimeTypes.AUDIO_AC3 ||
+            lowerMime == MimeTypes.AUDIO_E_AC3 ||
+            ext in setOf("ac3", "eac3", "ec3")
+        val isDtsX = lowerMime == MimeTypes.AUDIO_DTS_X || ext == "dtsx"
+        val isDtsHd = lowerMime == MimeTypes.AUDIO_DTS_HD || ext in setOf("dtshd", "dtsma")
+        val isDts = lowerMime == MimeTypes.AUDIO_DTS ||
+            lowerMime == MimeTypes.AUDIO_DTS_EXPRESS ||
+            ext == "dts"
+        val isDsd = ext in setOf("dsf", "dff", "dsd") || lowerMime.contains("dsd")
+
+        val quality = determineQualityTier(
+            sampleRate = sampleRate,
+            bitDepth = bitDepth,
+            isLossless = isLossless,
+            mimeType = resolvedMime
+        )
+
+        val (label, icon, isSpatial) = when {
+            isDolbyAtmos -> Triple("Dolby Atmos", BadgeIcon.DOLBY, true)
+            isDolbyTrueHd -> Triple("Dolby TrueHD", BadgeIcon.DOLBY, true)
+            isDolbyAudio -> Triple("Dolby Audio", BadgeIcon.DOLBY, true)
+            isDtsX -> Triple("DTS:X", BadgeIcon.DOLBY, true)
+            isDtsHd -> Triple("DTS-HD", BadgeIcon.DOLBY, true)
+            isDts -> Triple("DTS", BadgeIcon.DOLBY, true)
+            channels != null && channels >= 6 -> Triple(
+                if (isLossless) "${if (channels >= 8) "7.1" else "5.1"} Lossless"
+                else "${if (channels >= 8) "7.1" else "5.1"} Surround",
+                if (isLossless) BadgeIcon.LOSSLESS else BadgeIcon.DOLBY,
+                true
+            )
+            isDsd || quality == AudioQuality.HIRES -> Triple("Hi-Res Lossless", BadgeIcon.LOSSLESS, false)
+            isLossless -> Triple("Lossless", BadgeIcon.LOSSLESS, false)
+            codec.isNotBlank() && codec != "Audio" -> Triple(codec, BadgeIcon.NONE, false)
+            else -> return null
+        }
+
+        return AudioBadge(
+            label = label,
+            icon = icon,
+            codecName = if (isDsd) "DSD" else codec,
+            sampleRateHz = sampleRate,
+            bitDepth = bitDepth,
+            channels = channels,
+            bitrateKbps = bitrateKbps,
+            isLossless = isLossless,
+            isSpatial = isSpatial
+        )
+    }
+
+    private val LOSSLESS_EXTENSIONS = setOf(
+        "flac", "alac", "wav", "wave", "aif", "aiff", "ape", "wv", "dsf", "dff", "dsd", "thd", "truehd"
+    )
+
+    @OptIn(UnstableApi::class)
+    private fun mimeFromExtension(ext: String): String? = when (ext) {
+        "flac" -> MimeTypes.AUDIO_FLAC
+        "alac" -> MimeTypes.AUDIO_ALAC
+        "wav", "wave" -> MimeTypes.AUDIO_WAV
+        "aif", "aiff" -> "audio/aiff"
+        "ape" -> "audio/ape"
+        "wv" -> "audio/wavpack"
+        "dsf", "dff", "dsd" -> "audio/dsd"
+        "mp3" -> MimeTypes.AUDIO_MPEG
+        "aac" -> MimeTypes.AUDIO_AAC
+        "m4a", "mp4" -> MimeTypes.AUDIO_AAC
+        "opus" -> MimeTypes.AUDIO_OPUS
+        "ogg", "oga" -> MimeTypes.AUDIO_VORBIS
+        "ac3" -> MimeTypes.AUDIO_AC3
+        "eac3", "ec3" -> MimeTypes.AUDIO_E_AC3
+        "ac4" -> MimeTypes.AUDIO_AC4
+        "thd", "truehd" -> MimeTypes.AUDIO_TRUEHD
+        "dts" -> MimeTypes.AUDIO_DTS
+        "dtshd", "dtsma" -> MimeTypes.AUDIO_DTS_HD
+        "dtsx" -> MimeTypes.AUDIO_DTS_X
+        "wma" -> "audio/x-ms-wma"
+        else -> null
+    }
+
+    @OptIn(UnstableApi::class)
+    private fun prettyCodecName(mimeType: String?, fallback: String?): String {
+        return when (mimeType?.lowercase(Locale.ROOT)) {
+            MimeTypes.AUDIO_FLAC, "audio/x-flac" -> "FLAC"
+            MimeTypes.AUDIO_ALAC, "audio/alac" -> "ALAC"
+            MimeTypes.AUDIO_WAV, "audio/x-wav" -> "WAV"
+            MimeTypes.AUDIO_RAW -> "PCM"
+            "audio/aiff", "audio/x-aiff" -> "AIFF"
+            "audio/ape", "audio/x-ape", "audio/x-monkeys-audio" -> "APE"
+            "audio/wavpack", "audio/x-wavpack" -> "WavPack"
+            "audio/dsd", "audio/x-dsd", "audio/dsf", "audio/dff" -> "DSD"
+            MimeTypes.AUDIO_MPEG, "audio/mp3" -> "MP3"
+            MimeTypes.AUDIO_AAC, "audio/mp4a-latm", "audio/mp4" -> "AAC"
+            MimeTypes.AUDIO_OPUS -> "Opus"
+            MimeTypes.AUDIO_VORBIS, MimeTypes.AUDIO_OGG -> "Vorbis"
+            MimeTypes.AUDIO_AC3 -> "Dolby Digital (AC-3)"
+            MimeTypes.AUDIO_E_AC3 -> "Dolby Digital Plus (E-AC-3)"
+            MimeTypes.AUDIO_E_AC3_JOC -> "Dolby Atmos (E-AC-3 JOC)"
+            MimeTypes.AUDIO_AC4 -> "Dolby AC-4"
+            MimeTypes.AUDIO_TRUEHD -> "Dolby TrueHD"
+            MimeTypes.AUDIO_DTS, MimeTypes.AUDIO_DTS_EXPRESS -> "DTS"
+            MimeTypes.AUDIO_DTS_HD -> "DTS-HD"
+            MimeTypes.AUDIO_DTS_X -> "DTS:X"
+            "audio/x-ms-wma" -> "WMA"
+            else -> fallback?.takeIf { it.isNotBlank() } ?: "Audio"
+        }
+    }
+
+    /**
+     * Parses FLAC STREAMINFO block (first 42 bytes after optional ID3v2 header)
+     * to extract exact (sampleRateHz, channels, bitsPerSample).
+     */
+    private fun parseFlacStreamInfo(file: File): Triple<Int, Int, Int>? = runCatching {
+        RandomAccessFile(file, "r").use { raf ->
+            var offset = 0L
+            val id3 = ByteArray(10)
+            if (raf.read(id3) == 10 &&
+                id3[0] == 'I'.code.toByte() &&
+                id3[1] == 'D'.code.toByte() &&
+                id3[2] == '3'.code.toByte()
+            ) {
+                val size = ((id3[6].toInt() and 0x7F) shl 21) or
+                    ((id3[7].toInt() and 0x7F) shl 14) or
+                    ((id3[8].toInt() and 0x7F) shl 7) or
+                    (id3[9].toInt() and 0x7F)
+                offset = 10L + size
+            }
+            raf.seek(offset)
+            val header = ByteArray(8)
+            if (raf.read(header) != 8) return null
+            if (header[0] != 'f'.code.toByte() ||
+                header[1] != 'L'.code.toByte() ||
+                header[2] != 'a'.code.toByte() ||
+                header[3] != 'C'.code.toByte()
+            ) return null
+            val blockType = header[4].toInt() and 0x7F
+            if (blockType != 0) return null
+            val info = ByteArray(18)
+            if (raf.read(info) != 18) return null
+            // Bytes 10..13 of STREAMINFO hold 20-bit sampleRate, 3-bit (channels-1), 5-bit (bps-1)
+            val b10 = info[10].toInt() and 0xFF
+            val b11 = info[11].toInt() and 0xFF
+            val b12 = info[12].toInt() and 0xFF
+            val b13 = info[13].toInt() and 0xFF
+            val sampleRate = (b10 shl 12) or (b11 shl 4) or (b12 ushr 4)
+            val channels = ((b12 ushr 1) and 0x07) + 1
+            val bps = (((b12 and 0x01) shl 4) or (b13 ushr 4)) + 1
+            if (sampleRate > 0 && channels > 0 && bps > 0) {
+                Triple(sampleRate, channels, bps)
+            } else null
+        }
+    }.getOrNull()
+
+    /**
+     * Parses RIFF/WAVE fmt chunk to extract exact (sampleRateHz, channels, bitsPerSample).
+     */
+    private fun parseWavHeader(file: File): Triple<Int, Int, Int>? = runCatching {
+        RandomAccessFile(file, "r").use { raf ->
+            val riff = ByteArray(12)
+            if (raf.read(riff) != 12) return null
+            if (String(riff, 0, 4) != "RIFF" || String(riff, 8, 4) != "WAVE") return null
+            val chunkHeader = ByteArray(8)
+            while (raf.read(chunkHeader) == 8) {
+                val id = String(chunkHeader, 0, 4)
+                val size = (chunkHeader[4].toInt() and 0xFF) or
+                    ((chunkHeader[5].toInt() and 0xFF) shl 8) or
+                    ((chunkHeader[6].toInt() and 0xFF) shl 16) or
+                    ((chunkHeader[7].toInt() and 0xFF) shl 24)
+                if (id == "fmt " && size >= 16) {
+                    val fmt = ByteArray(16)
+                    if (raf.read(fmt) != 16) return null
+                    val channels = (fmt[2].toInt() and 0xFF) or ((fmt[3].toInt() and 0xFF) shl 8)
+                    val sampleRate = (fmt[4].toInt() and 0xFF) or
+                        ((fmt[5].toInt() and 0xFF) shl 8) or
+                        ((fmt[6].toInt() and 0xFF) shl 16) or
+                        ((fmt[7].toInt() and 0xFF) shl 24)
+                    val bps = (fmt[14].toInt() and 0xFF) or ((fmt[15].toInt() and 0xFF) shl 8)
+                    if (sampleRate > 0 && channels > 0 && bps > 0) {
+                        return Triple(sampleRate, channels, bps)
+                    }
+                    return null
+                } else if (size > 0) {
+                    raf.seek(raf.filePointer + size + (size and 1))
+                } else {
+                    break
+                }
+            }
+            null
+        }
+    }.getOrNull()
 }

@@ -7,6 +7,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.MarginLayoutParams
 import android.widget.FrameLayout
+import android.widget.Toast
 import androidx.activity.BackEventCompat
 import androidx.activity.viewModels
 import androidx.activity.OnBackPressedCallback
@@ -24,6 +25,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.MediaItem
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import uk.akane.accord.logic.player.AppleMusicFeatures
+import uk.akane.accord.logic.player.SmartMixes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -388,14 +390,52 @@ class MainActivity : AppCompatActivity() {
 
 
 
-    fun playSongs(songs: List<MediaItem>, startIndex: Int = 0, shuffle: Boolean = false) {
+    fun playSongs(
+        songs: List<MediaItem>,
+        startIndex: Int = 0,
+        shuffle: Boolean = false,
+        clearSmartSession: Boolean = true
+    ) {
         if (songs.isEmpty()) return
         val controller = getPlayer() ?: return
+        if (clearSmartSession) {
+            SmartMixes.session = null
+        }
         val safeIndex = startIndex.coerceIn(0, songs.lastIndex)
         controller.shuffleModeEnabled = shuffle
         controller.setMediaItems(songs, safeIndex, 0L)
         controller.prepare()
         controller.play()
+    }
+
+    fun playSmartMix(
+        mix: AppleMusicFeatures.MadeForYouMix,
+        type: SmartMixes.SessionType,
+        key: String
+    ) {
+        if (mix.songs.isEmpty()) return
+        val session = SmartMixes.Session(type, key)
+        mix.songs.forEach { session.queuedIds.add(it.mediaId) }
+        SmartMixes.session = session
+        playSongs(mix.songs, 0, shuffle = false, clearSmartSession = false)
+    }
+
+    fun startDj(seed: MediaItem? = null) {
+        val allSongs = reader.songListFlow.value
+        if (allSongs.isEmpty()) return
+        val resolvedSeed = seed ?: getPlayer()?.currentMediaItem
+        val plan = SmartMixes.buildDjPlan(resolvedSeed, allSongs, length = 15)
+        if (plan.queue.isEmpty()) return
+        val session = SmartMixes.Session(SmartMixes.SessionType.DJ, SmartMixes.DJ_ID).apply {
+            plan.queue.forEach { queuedIds.add(it.mediaId) }
+            announcements.putAll(plan.announcements)
+        }
+        SmartMixes.session = session
+        val firstNote = plan.queue.firstOrNull()?.mediaId?.let { session.announcements.remove(it) }
+        if (!firstNote.isNullOrBlank()) {
+            Toast.makeText(this, firstNote, Toast.LENGTH_LONG).show()
+        }
+        playSongs(plan.queue, 0, shuffle = false, clearSmartSession = false)
     }
 
     fun playStationFromSeed(seed: MediaItem?) {

@@ -322,6 +322,7 @@ class FloatingPanelLayout @JvmOverloads constructor(
 
     private fun updateTransform(newFraction: Float) {
         if (newFraction == fraction && fraction != 0F && fraction != 1F) return
+        if (previewView.width == 0 || fullScreenView.width == 0) return
         fraction = newFraction
 
         val deltaY = lerp(0f, (fullScreenView.height - previewView.height - previewView.marginBottom).toFloat(), fraction)
@@ -455,6 +456,10 @@ class FloatingPanelLayout @JvmOverloads constructor(
     }
 
     override fun onDown(e: MotionEvent): Boolean {
+        penultimateMotionY = e.y
+        lastMotionY = e.y
+        penultimateMotionTime = e.eventTime
+        lastMotionTime = e.eventTime
         return true
     }
 
@@ -465,13 +470,19 @@ class FloatingPanelLayout @JvmOverloads constructor(
         velocityY: Float
     ): Boolean {
         isDragging = false
-        val isSlidingUp = (penultimateMotionY - lastMotionY) > 0
-        val lastVelocity = -(lastMotionY - penultimateMotionY) / (lastMotionTime - penultimateMotionTime) * SPEED_FACTOR
-        val supposedDuration =
-            ((fullTop - previewTop) / lastVelocity)
+        val dy = lastMotionY - penultimateMotionY
+        val dt = lastMotionTime - penultimateMotionTime
+        val isSlidingUp = if (dy != 0f) dy < 0f else velocityY < 0f
+        val lastVelocity = if (dt > 0L) (-dy / dt * SPEED_FACTOR) else (-velocityY / 1000f * SPEED_FACTOR)
+        val span = fullTop - previewTop
+        val supposedDuration = if (lastVelocity != 0f && span != 0f) {
+            (span / lastVelocity)
                 .toLong()
                 .absoluteValue
                 .coerceIn(MINIMUM_ANIMATION_TIME, MAXIMUM_ANIMATION_TIME)
+        } else {
+            DEFAULT_ANIMATION_DURATION
+        }
 
         if (state == SlideStatus.SLIDING) {
             flingValueAnimator?.cancel()
@@ -509,7 +520,9 @@ class FloatingPanelLayout @JvmOverloads constructor(
         flingValueAnimator?.cancel()
         flingValueAnimator = null
 
-        val deltaY = - distanceY / (fullTop - previewTop)
+        val span = fullTop - previewTop
+        if (span == 0F) return true
+        val deltaY = -distanceY / span
         if (fraction + deltaY !in 0F..1F) { return true }
 
         updateTransform(fraction + deltaY)

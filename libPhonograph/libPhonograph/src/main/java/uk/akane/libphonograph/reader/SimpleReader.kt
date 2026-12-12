@@ -48,6 +48,33 @@ data class SimpleReaderResult(
 )
 
 object SimpleReader {
+    private val RECORDING_DIR_NAMES = setOf(
+        "soundrecorder",
+        "sound_recorder",
+        "sound_rec",
+        "recordings",
+        "recording",
+        "recorder",
+        "phonerecord",
+        "phonesummaryrecord",
+        "callrecord",
+        "callrecords",
+        "callrecording",
+        "callrecordings",
+        "call_rec",
+        "voicerecorder",
+        "voice_recorder",
+        "voicenotes",
+        "voice_notes"
+    )
+
+    private fun isRecordingPath(parentPath: String): Boolean {
+        if (parentPath.isEmpty()) return false
+        return parentPath.split(File.separatorChar).any { segment ->
+            segment.isNotEmpty() && segment.lowercase() in RECORDING_DIR_NAMES
+        }
+    }
+
     private fun hasAudioPermission(context: Context): Boolean {
         val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             Manifest.permission.READ_MEDIA_AUDIO
@@ -95,7 +122,11 @@ object SimpleReader {
             projection.add(MediaStore.Audio.Media.GENRE_ID)
         }
 
-        val selection = "${MediaStore.Audio.Media.IS_MUSIC} != 0"
+        val selection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            "${MediaStore.Audio.Media.IS_MUSIC} != 0 AND (${MediaStore.Audio.Media.IS_RECORDING} IS NULL OR ${MediaStore.Audio.Media.IS_RECORDING} = 0)"
+        } else {
+            "${MediaStore.Audio.Media.IS_MUSIC} != 0"
+        }
         val albumMap = linkedMapOf<Long, MutableList<MediaItem>>()
         val albumInfoMap = mutableMapOf<Long, Triple<String?, String?, Int?>>()
         val artistMap = linkedMapOf<Long, MutableList<MediaItem>>()
@@ -150,7 +181,7 @@ object SimpleReader {
                     }
                     val file = File(path)
                     val parentPath = file.parent ?: ""
-                    if (blackListSet.any { parentPath.startsWith(it) }) {
+                    if (isRecordingPath(parentPath) || blackListSet.any { parentPath.startsWith(it) }) {
                         continue
                     }
 

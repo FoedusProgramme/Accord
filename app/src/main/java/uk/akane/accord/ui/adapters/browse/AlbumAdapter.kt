@@ -14,7 +14,8 @@ import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import coil3.load
 import coil3.request.crossfade
-import kotlinx.coroutines.CoroutineScope
+import coil3.request.error
+import coil3.request.fallback
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -102,6 +103,8 @@ class AlbumAdapter(
         holder.cover?.load(item.artworkUri) {
             crossfade(true)
             size(260.dp.px.toInt(), 260.dp.px.toInt())
+            error(R.drawable.default_cover)
+            fallback(R.drawable.default_cover)
         }
         holder.title?.text = item.title
         holder.subtitle?.text = item.artist
@@ -119,14 +122,16 @@ class AlbumAdapter(
         val subtitle: TextView? = view.findViewById(R.id.subtitle)
     }
 
-    private fun submitFromSongs(songs: List<MediaItem>) {
-        CoroutineScope(Dispatchers.Default).launch {
+    private suspend fun submitFromSongs(songs: List<MediaItem>) {
+        val oldList = list.toList()
+        val (newItems, diff) = withContext(Dispatchers.Default) {
             // Build album groups from the song list
             val albumMap = LinkedHashMap<String, MutableList<MediaItem>>()
 
             for (song in songs) {
                 val albumTitle = song.mediaMetadata.albumTitle?.toString()?.trim().orEmpty()
-                val artist = song.mediaMetadata.artist?.toString()?.trim().orEmpty()
+                val artist = (song.mediaMetadata.albumArtist?.toString()
+                    ?: song.mediaMetadata.artist?.toString())?.trim().orEmpty()
 
                 // Fallbacks so grouping is stable
                 val safeAlbum = albumTitle.ifEmpty { "(Unknown Album)" }
@@ -151,19 +156,17 @@ class AlbumAdapter(
                 }
                 .sortedBy { it.title.lowercase() }
 
-            val newItems = mutableListOf<AlbumListItem>()
-            newItems.add(AlbumListItem.Control)
-            newItems.addAll(albums)
+            val builtItems = mutableListOf<AlbumListItem>()
+            builtItems.add(AlbumListItem.Control)
+            builtItems.addAll(albums)
 
-            val diff = DiffUtil.calculateDiff(AlbumDiffCallback(list, newItems))
-
-            withContext(Dispatchers.Main) {
-                list.clear()
-                list.addAll(newItems)
-                diff.dispatchUpdatesTo(this@AlbumAdapter)
-                recyclerView.post { onContentLoaded.invoke() }
-            }
+            builtItems to DiffUtil.calculateDiff(AlbumDiffCallback(oldList, builtItems))
         }
+
+        list.clear()
+        list.addAll(newItems)
+        diff.dispatchUpdatesTo(this@AlbumAdapter)
+        recyclerView.post { onContentLoaded.invoke() }
     }
 
     class AlbumDiffCallback(

@@ -36,6 +36,7 @@ class HomeMixAdapter(
         val item = items[position]
         holder.title.text = item.title
         holder.subtitle.text = item.subtitle
+        holder.icon.setImageResource(item.iconRes ?: R.drawable.ic_music_note)
         holder.gradientBg.background = GradientDrawable(
             GradientDrawable.Orientation.TL_BR,
             intArrayOf(item.gradientStart, item.gradientEnd)
@@ -47,6 +48,7 @@ class HomeMixAdapter(
 
     class ViewHolder(view: View) : RecyclerView.ViewHolder(view) {
         val gradientBg: View = view.findViewById(R.id.gradient_bg)
+        val icon: ImageView = view.findViewById(R.id.mix_icon)
         val title: TextView = view.findViewById(R.id.mix_title)
         val subtitle: TextView = view.findViewById(R.id.mix_subtitle)
     }
@@ -78,7 +80,9 @@ class HomeMediaAdapter(
             error(R.drawable.default_cover)
         }
         holder.itemView.setOnClickListener {
-            onSongClick(item, items, holder.bindingAdapterPosition)
+            val pos = holder.bindingAdapterPosition
+            if (pos == RecyclerView.NO_POSITION || pos !in items.indices) return@setOnClickListener
+            onSongClick(item, items, pos)
         }
     }
 

@@ -5,10 +5,15 @@ import android.content.res.Resources
 import android.graphics.RectF
 import android.view.View
 import android.widget.Toast
+import androidx.lifecycle.lifecycleScope
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import uk.akane.accord.R
 import uk.akane.accord.logic.dp
 import uk.akane.accord.logic.getFile
+import uk.akane.accord.logic.player.AudioFormatDetector
 import uk.akane.accord.logic.services.PlaybackService
 import uk.akane.accord.logic.utils.CalculationUtils.convertDurationToTimeStamp
 import uk.akane.accord.ui.MainActivity
@@ -45,25 +50,34 @@ object PlayerPopupMenu {
         return PopupHelper.PopupMenuBuilder()
             .addMenuEntry(resources, R.drawable.ic_info, R.string.popup_view_credits) {
                 if (activity != null && currentItem != null) {
-                    val meta = currentItem.mediaMetadata
-                    val durationStr = meta.durationMs?.takeIf { it > 0 }?.let { convertDurationToTimeStamp(it) } ?: "—"
-                    val fileExt = currentItem.getFile()?.extension?.uppercase()?.ifBlank { "Audio" } ?: "Audio"
-                    val details = buildString {
-                        append("Title: ${meta.title ?: "Unknown"}\n")
-                        append("Artist: ${meta.artist ?: "Unknown"}\n")
-                        append("Album: ${meta.albumTitle ?: "Unknown"}\n")
-                        if (!meta.genre.isNullOrBlank()) append("Genre: ${meta.genre}\n")
-                        val year = meta.albumYear ?: meta.releaseYear
-                        if (year != null && year > 0) append("Year: $year\n")
-                        if (meta.trackNumber != null) append("Track #: ${meta.trackNumber}\n")
-                        append("Duration: $durationStr\n")
-                        append("Format: $fileExt")
+                    activity.lifecycleScope.launch {
+                        val badge = withContext(Dispatchers.IO) {
+                            AudioFormatDetector.inspectMediaItem(activity, currentItem)
+                        }
+                        val meta = currentItem.mediaMetadata
+                        val durationStr = meta.durationMs?.takeIf { it > 0 }?.let { convertDurationToTimeStamp(it) } ?: "—"
+                        val fileExt = currentItem.getFile()?.extension?.uppercase()?.ifBlank { "Audio" } ?: "Audio"
+                        val details = buildString {
+                            append("Title: ${meta.title ?: "Unknown"}\n")
+                            append("Artist: ${meta.artist ?: "Unknown"}\n")
+                            append("Album: ${meta.albumTitle ?: "Unknown"}\n")
+                            if (!meta.genre.isNullOrBlank()) append("Genre: ${meta.genre}\n")
+                            val year = meta.albumYear ?: meta.releaseYear
+                            if (year != null && year > 0) append("Year: $year\n")
+                            if (meta.trackNumber != null) append("Track #: ${meta.trackNumber}\n")
+                            append("Duration: $durationStr\n")
+                            if (badge != null) {
+                                append(badge.buildDetailSummary())
+                            } else {
+                                append("Format: $fileExt")
+                            }
+                        }
+                        MaterialAlertDialogBuilder(activity)
+                            .setTitle(R.string.popup_view_credits)
+                            .setMessage(details)
+                            .setPositiveButton(android.R.string.ok, null)
+                            .show()
                     }
-                    MaterialAlertDialogBuilder(activity)
-                        .setTitle(R.string.popup_view_credits)
-                        .setMessage(details)
-                        .setPositiveButton(android.R.string.ok, null)
-                        .show()
                 }
             }
             .addSpacer()
@@ -92,18 +106,31 @@ object PlayerPopupMenu {
             .addMenuEntry(resources, R.drawable.ic_playlist, R.string.popup_add_to_a_playlist) {
                 if (activity != null && currentItem != null) {
                     val file = currentItem.getFile()
+                    val mediaStoreId = currentItem.mediaId
+                        .takeIf { it.startsWith("MediaStore:") }
+                        ?.removePrefix("MediaStore:")
+                        ?.toLongOrNull()
                     val privateDir = PlaylistSerializer.getPrivatePlaylistsDir(activity)
                     val playlistFiles = privateDir.listFiles { f -> f.isFile && f.extension.equals("m3u", true) }
                         ?.sortedBy { it.nameWithoutExtension.lowercase() }
                         .orEmpty()
-                    if (playlistFiles.isEmpty() || file == null) {
+                    if (playlistFiles.isEmpty() || (file == null && mediaStoreId == null)) {
                         activity.showContainer(AddPlaylistFragment())
                     } else {
                         val names = playlistFiles.map { it.nameWithoutExtension }.toTypedArray()
                         MaterialAlertDialogBuilder(activity)
                             .setTitle(R.string.popup_add_to_a_playlist)
                             .setItems(names) { _, which ->
-                                ItemManipulator.addToPlaylist(activity, playlistFiles[which], listOf(file))
+                                val targetPlaylist = playlistFiles[which]
+                                if (mediaStoreId != null) {
+                                    val existing = PlaylistSerializer.readPrivatePlaylistEntries(targetPlaylist)
+                                    val entry = "${PlaylistSerializer.ACCORD_ID_PREFIX}$mediaStoreId"
+                                    if (!existing.contains(entry)) {
+                                        PlaylistSerializer.writePrivatePlaylistEntries(targetPlaylist, existing + entry)
+                                    }
+                                } else if (file != null) {
+                                    ItemManipulator.addToPlaylist(activity, targetPlaylist, listOf(file))
+                                }
                                 activity.updateLibrary()
                                 Toast.makeText(
                                     activity,
@@ -171,6 +198,12 @@ object PlayerPopupMenu {
                     activity.playStationFromSeed(currentItem)
                     Toast.makeText(activity, "Station started", Toast.LENGTH_SHORT).show()
                 }
+            }
+            .addMenuEntry(
+                androidx.core.content.res.ResourcesCompat.getDrawable(resources, R.drawable.ic_microphone, null),
+                "Start DJ from this song"
+            ) {
+                activity?.startDj(currentItem)
             }
             .addMenuEntry(
                 androidx.core.content.res.ResourcesCompat.getDrawable(resources, R.drawable.ic_settings, null),

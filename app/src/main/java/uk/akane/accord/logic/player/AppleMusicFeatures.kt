@@ -9,6 +9,7 @@ import androidx.media3.session.MediaController
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import uk.akane.accord.R
 import uk.akane.accord.ui.adapters.browse.PlaylistAdapter
 import uk.akane.libphonograph.items.addDate
 import uk.akane.libphonograph.items.albumId
@@ -159,13 +160,23 @@ object AppleMusicFeatures {
 
         return listOf(
             MadeForYouMix(
+                id = SmartMixes.DJ_ID,
+                title = "DJ",
+                subtitle = "Your personal DJ · picks songs that sound alike, in real time",
+                songs = emptyList(),
+                gradientStart = 0xFF1DB954.toInt(),
+                gradientEnd = 0xFF0B3D2E.toInt(),
+                iconRes = R.drawable.ic_microphone
+            ),
+            MadeForYouMix(
                 id = "favorites_mix",
                 title = "Favorites Mix",
                 subtitle = if (favorites.isNotEmpty()) "${favorites.size} loved tracks" else "Your top library picks",
                 songs = favorites.ifEmpty { allSongs.shuffled().take(15) },
                 gradientStart = 0xFFFA233B.toInt(),
                 gradientEnd = 0xFFFF6B81.toInt()
-            ),
+            )
+        ) + SmartMixes.buildMoodMixes(allSongs) + listOf(
             MadeForYouMix(
                 id = "discovery_station",
                 title = "Discovery Station",
@@ -240,6 +251,7 @@ object AppleMusicFeatures {
         val subtitle: String,
         val songs: List<MediaItem>,
         val gradientStart: Int,
-        val gradientEnd: Int
+        val gradientEnd: Int,
+        val iconRes: Int? = null
     )
 }

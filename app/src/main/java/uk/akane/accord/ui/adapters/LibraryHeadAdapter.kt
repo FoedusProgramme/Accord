@@ -55,8 +55,10 @@ class LibraryHeadAdapter(private val context: Context) : RecyclerView.Adapter<Li
         holder.title.text = context.getString(currentHeaderArrangeList[position].titleResId)
         holder.icon.setImageResource(currentHeaderArrangeList[position].iconResId)
         holder.itemView.setOnClickListener {
+            val pos = holder.bindingAdapterPosition
+            if (pos == RecyclerView.NO_POSITION || pos !in currentHeaderArrangeList.indices) return@setOnClickListener
             activity.fragmentSwitcherView.addFragmentToCurrentStack(
-                when (currentHeaderArrangeList[holder.bindingAdapterPosition]) {
+                when (currentHeaderArrangeList[pos]) {
                     SectionType.PLAYLIST -> PlaylistsFragment()
                     SectionType.SONG -> SongFragment()
                     SectionType.ALBUM -> AlbumsFragment()

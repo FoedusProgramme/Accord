@@ -9,12 +9,15 @@ import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.TextView
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import coil3.load
 import coil3.request.crossfade
 import coil3.request.error
+import coil3.request.fallback
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import uk.akane.accord.R
@@ -49,12 +52,14 @@ class SearchAdapter(
         colorPalette.shuffled().map { createMonochromeFilter(it) }
 
     init {
-        fragment.lifecycleScope.launch {
-            (fragment.requireActivity() as MainActivity).reader.genreListFlow.collectLatest { newList ->
-                if (newList.isNotEmpty()) {
-                    callback.invoke()
+        fragment.viewLifecycleOwner.lifecycleScope.launch {
+            fragment.viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                (fragment.requireActivity() as MainActivity).reader.genreListFlow.collectLatest { newList ->
+                    if (newList.isNotEmpty()) {
+                        callback.invoke()
+                    }
+                    submitList(newList)
                 }
-                submitList(newList)
             }
         }
     }
@@ -74,6 +79,7 @@ class SearchAdapter(
         holder.imageView.load(item.songList.firstOrNull()?.mediaMetadata?.artworkUri) {
             crossfade(true)
             error(R.drawable.default_cover)
+            fallback(R.drawable.default_cover)
         }
         holder.itemView.setOnClickListener {
             (fragment.requireActivity() as MainActivity).fragmentSwitcherView.addFragmentToCurrentStack(

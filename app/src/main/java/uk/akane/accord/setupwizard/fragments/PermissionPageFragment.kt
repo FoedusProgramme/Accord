@@ -35,9 +35,14 @@ class PermissionPageFragment : Fragment() {
 
     private fun handlePermissionSuccessful(successful: Boolean) {
         if (successful) {
-            if (requireContext().isEssentialPermissionGranted() && !musicPermissionButton.isChecked) {
-                (parentFragment as SetupWizardFragment).apply {
-                    onPermissionSuccessCallback.invoke()
+            val wasEssentialUnchecked = if (hasMediaPermissionSeparation()) {
+                !musicPermissionButton.isChecked
+            } else {
+                !storagePermissionButton.isChecked
+            }
+            if (requireContext().isEssentialPermissionGranted() && wasEssentialUnchecked) {
+                (parentFragment as? SetupWizardFragment)?.apply {
+                    (onPermissionSuccessCallback ?: { (activity as? uk.akane.accord.ui.MainActivity)?.updateLibrary() }).invoke()
                     releaseContinueButton()
                 }
             }

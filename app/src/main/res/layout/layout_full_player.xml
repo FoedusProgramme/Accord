@@ -220,6 +220,47 @@
         app:layout_constraintEnd_toEndOf="@id/ellipsis"
         />
 
+    <LinearLayout
+        android:id="@+id/audio_quality_badge"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:background="@drawable/bg_audio_quality_badge"
+        android:foreground="?attr/selectableItemBackgroundBorderless"
+        android:paddingHorizontal="7dp"
+        android:paddingVertical="2.5dp"
+        android:clickable="true"
+        android:focusable="true"
+        android:visibility="gone"
+        tools:visibility="visible"
+        app:layout_constraintTop_toTopOf="@id/current_timestamp"
+        app:layout_constraintBottom_toBottomOf="@id/current_timestamp"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent">
+
+        <ImageView
+            android:id="@+id/audio_quality_icon"
+            android:layout_width="14dp"
+            android:layout_height="10dp"
+            android:layout_marginEnd="4dp"
+            android:scaleType="fitCenter"
+            android:importantForAccessibility="no"
+            android:src="@drawable/ic_badge_lossless" />
+
+        <uk.akane.cupertino.widget.OverlayTextView
+            android:id="@+id/audio_quality_text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:fontFamily="@font/inter_semibold"
+            android:includeFontPadding="false"
+            android:letterSpacing="0.03"
+            android:maxLines="1"
+            android:textSize="10.5sp"
+            app:textViewLayer="primary"
+            tools:text="Lossless" />
+    </LinearLayout>
+
     <uk.akane.cupertino.widget.button.StateAnimatedVectorButton
         android:id="@+id/main_control_btn"
         android:layout_height="100dp"

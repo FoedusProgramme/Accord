@@ -19,6 +19,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import uk.akane.accord.R
 import uk.akane.accord.logic.player.AppleMusicFeatures
+import uk.akane.accord.logic.player.SmartMixes
 import uk.akane.accord.ui.MainActivity
 import uk.akane.accord.ui.adapters.HomeAlbumAdapter
 import uk.akane.accord.ui.adapters.HomeMediaAdapter
@@ -90,7 +91,14 @@ class HomeFragment : Fragment() {
         updateGreeting()
 
         mixAdapter = HomeMixAdapter { mix ->
-            mainActivity.playSongs(mix.songs, 0, shuffle = mix.id == "discovery_station")
+            when {
+                mix.id == SmartMixes.DJ_ID -> mainActivity.startDj()
+                mix.id.startsWith(SmartMixes.MOOD_PREFIX) ->
+                    mainActivity.playSmartMix(mix, SmartMixes.SessionType.MOOD, mix.id.removePrefix(SmartMixes.MOOD_PREFIX))
+                mix.id.startsWith(SmartMixes.GENRE_PREFIX) ->
+                    mainActivity.playSmartMix(mix, SmartMixes.SessionType.GENRE, mix.id.removePrefix(SmartMixes.GENRE_PREFIX))
+                else -> mainActivity.playSongs(mix.songs, 0, shuffle = mix.id == "discovery_station")
+            }
         }
         recentlyPlayedAdapter = HomeMediaAdapter { _, list, pos ->
             mainActivity.playSongs(list, pos)
@@ -99,13 +107,12 @@ class HomeFragment : Fragment() {
             mainActivity.playSongs(list, pos)
         }
         heavyRotationAdapter = HomeAlbumAdapter { album ->
-            val fragment = AlbumDetailFragment().apply {
-                arguments = Bundle().apply {
-                    putString("album_title", album.title ?: "")
-                    putString("album_artist", album.albumArtist ?: "")
-                }
-            }
-            mainActivity.fragmentSwitcherView.addFragmentToCurrentStack(fragment)
+            mainActivity.fragmentSwitcherView.addFragmentToCurrentStack(
+                AlbumDetailFragment.newInstance(
+                    album.title ?: "(Unknown Album)",
+                    album.albumArtist ?: "(Unknown Artist)"
+                )
+            )
         }
 
         setupHorizontalRv(madeForYouRv, mixAdapter)

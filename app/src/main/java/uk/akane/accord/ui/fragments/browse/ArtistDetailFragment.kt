@@ -18,6 +18,8 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import coil3.load
 import coil3.request.crossfade
+import coil3.request.error
+import coil3.request.fallback
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 import kotlinx.coroutines.flow.collectLatest
@@ -166,10 +168,16 @@ class ArtistDetailFragment : SwitcherPostponeFragment() {
         latestCard.visibility = View.VISIBLE
         val latestArt = latest.mediaMetadata.artworkUri
         if (latestArt != null) {
-            headerArt.load(latestArt) { crossfade(true) }
+            headerArt.load(latestArt) {
+                crossfade(true)
+                error(R.drawable.default_cover)
+                fallback(R.drawable.default_cover)
+            }
             latestCover.load(latestArt) {
                 crossfade(true)
                 size(140.dp.px.toInt(), 140.dp.px.toInt())
+                error(R.drawable.default_cover)
+                fallback(R.drawable.default_cover)
             }
         } else {
             headerArt.setImageResource(R.drawable.default_cover)
@@ -233,6 +241,8 @@ class ArtistDetailFragment : SwitcherPostponeFragment() {
             holder.cover?.load(item.mediaMetadata.artworkUri) {
                 crossfade(true)
                 size(62.dp.px.toInt(), 62.dp.px.toInt())
+                error(R.drawable.default_cover)
+                fallback(R.drawable.default_cover)
             }
             holder.title?.text = item.mediaMetadata.title?.toString().orEmpty()
             val album = safeAlbum(item.mediaMetadata.albumTitle?.toString())
