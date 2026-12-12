@@ -76,4 +76,5 @@
     <color name="searchTabShadowColor">#4D000000</color>
     <color name="searchTabShadowAmbientColor">#4D000000</color>
 
+    <color name="primaryOverlayShadeColor">#99FFFFFF</color>
 </resources>

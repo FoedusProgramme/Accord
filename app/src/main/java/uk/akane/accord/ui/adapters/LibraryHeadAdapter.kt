@@ -12,6 +12,7 @@ import uk.akane.accord.ui.MainActivity
 import uk.akane.accord.ui.fragments.browse.AlbumsFragment
 import uk.akane.accord.ui.fragments.browse.ArtistsFragment
 import uk.akane.accord.ui.fragments.browse.PlaylistsFragment
+import uk.akane.accord.ui.fragments.browse.GenresFragment
 import uk.akane.accord.ui.fragments.browse.SongFragment
 
 class LibraryHeadAdapter(private val context: Context) : RecyclerView.Adapter<LibraryHeadAdapter.ViewHolder>() {
@@ -60,7 +61,7 @@ class LibraryHeadAdapter(private val context: Context) : RecyclerView.Adapter<Li
                     SectionType.SONG -> SongFragment()
                     SectionType.ALBUM -> AlbumsFragment()
                     SectionType.ARTIST -> ArtistsFragment()
-                    else -> SongFragment()
+                    SectionType.GENRE -> GenresFragment()
                 }
             )
         }

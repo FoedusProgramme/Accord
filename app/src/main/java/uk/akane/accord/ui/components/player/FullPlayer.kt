@@ -45,6 +45,7 @@ import coil3.size.Scale
 import coil3.toBitmap
 import uk.akane.accord.R
 import uk.akane.accord.logic.dp
+import uk.akane.accord.logic.player.AppleMusicFeatures
 import uk.akane.accord.logic.inverseLerp
 import uk.akane.accord.logic.playOrPause
 import uk.akane.accord.logic.setTextAnimation
@@ -356,6 +357,20 @@ class FullPlayer @JvmOverloads constructor(
             }
             controller.repeatMode = nextRepeatMode
             updateRepeatButton(nextRepeatMode)
+        }
+
+        queueShuffleButton.setOnClickListener {
+            val controller = instance ?: return@setOnClickListener
+            val nextShuffle = !controller.shuffleModeEnabled
+            controller.shuffleModeEnabled = nextShuffle
+            queueShuffleButton.isChecked = nextShuffle
+        }
+
+        queueAutoplayButton.isChecked = AppleMusicFeatures.isAutoplayEnabled(context)
+        queueAutoplayButton.setOnClickListener {
+            val nextAutoplay = !AppleMusicFeatures.isAutoplayEnabled(context)
+            AppleMusicFeatures.setAutoplayEnabled(context, nextAutoplay)
+            queueAutoplayButton.isChecked = nextAutoplay
         }
 
         airplayOverlayButton.setOnClickListener {
@@ -707,7 +722,9 @@ class FullPlayer @JvmOverloads constructor(
         PlayerPopupMenu.show(
             host = floatingPanelLayout,
             anchorView = anchorView,
-            showBelow = showBelow
+            showBelow = showBelow,
+            activity = activity,
+            onFavoriteToggle = { toggleFavoriteForCurrentSong() }
         ) {
             ellipsisButton.isChecked = false
             fullPlayerToolbar.setEllipsisChecked(false)
@@ -840,6 +857,20 @@ class FullPlayer @JvmOverloads constructor(
             )
             updateProgressDisplay()
             syncFavoriteButtonsForCurrentItem()
+            if (mediaItem != null) {
+                AppleMusicFeatures.recordPlayedSong(context, mediaItem)
+            }
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                AppleMusicFeatures.consumeEndOfTrackSleepIfActive(instance)
+            }
+            val savedSpeed = AppleMusicFeatures.getPlaybackSpeed(context)
+            if (instance?.playbackParameters?.speed != savedSpeed) {
+                instance?.setPlaybackSpeed(savedSpeed)
+            }
+            val targetVol = if (AppleMusicFeatures.isSoundCheckEnabled(context)) 0.85f else 1.0f
+            if (instance?.volume != targetVol) {
+                instance?.volume = targetVol
+            }
         } else {
             lastDisposable?.dispose()
             lastDisposable = null
@@ -895,6 +926,10 @@ class FullPlayer @JvmOverloads constructor(
         updateRepeatButton(repeatMode)
     }
 
+    override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+        queueShuffleButton.isChecked = shuffleModeEnabled
+    }
+
     override fun onPlaybackStateChanged(playbackState: @Player.State Int) {
         Log.d("FullPlayer", "onPlaybackStateChanged: $playbackState")
         val isPlaying = instance?.isPlaying == true
@@ -912,6 +947,28 @@ class FullPlayer @JvmOverloads constructor(
         } else {
             stopPositionUpdates()
             updateProgressDisplay()
+            if (playbackState == Player.STATE_ENDED &&
+                AppleMusicFeatures.isAutoplayEnabled(context) &&
+                instance?.repeatMode == Player.REPEAT_MODE_OFF
+            ) {
+                val controller = instance
+                val allSongs = activity.reader.songListFlow.value
+                if (controller != null && allSongs.isNotEmpty()) {
+                    val currentQueue = (0 until controller.mediaItemCount).map { controller.getMediaItemAt(it) }
+                    val candidates = AppleMusicFeatures.buildAutoplayCandidates(
+                        currentQueue = currentQueue,
+                        seed = controller.currentMediaItem,
+                        allSongs = allSongs
+                    )
+                    if (candidates.isNotEmpty()) {
+                        val startIdx = controller.mediaItemCount
+                        controller.addMediaItems(candidates)
+                        controller.seekTo(startIdx, 0L)
+                        controller.prepare()
+                        controller.play()
+                    }
+                }
+            }
         }
         /*
         if (instance?.isPlaying == true) {

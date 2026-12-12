@@ -397,22 +397,26 @@ class FloatingPanelLayout @JvmOverloads constructor(
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (popupHelper.transformFraction == 1F &&
-            !popupHelper.isInsidePopupMenu(event.x, event.y)) {
-            popupHelper.callUpPopup(
-                true,
-                null,
-                invalidate = {
-                    invalidate()
-                },
-                doOnStart = {
-                    fullScreenView.freeze()
-                },
-                doOnEnd = {
-                    fullScreenView.unfreeze()
-                }
-            )
-            return true
+        if (popupHelper.transformFraction == 1F) {
+            if (!popupHelper.isInsidePopupMenu(event.x, event.y)) {
+                popupHelper.callUpPopup(
+                    true,
+                    null,
+                    invalidate = {
+                        invalidate()
+                    },
+                    doOnStart = {
+                        fullScreenView.freeze()
+                    },
+                    doOnEnd = {
+                        fullScreenView.unfreeze()
+                    }
+                )
+                return true
+            }
+            if (popupHelper.onTouchEvent(event)) {
+                return true
+            }
         }
         if (popupHelper.transformFraction != 0F) return true
         return if (isInsideBoundingBox(event.x, event.y) || isDragging) {

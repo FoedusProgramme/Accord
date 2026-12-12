@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <attr name="drawable" format="reference" />
+    <attr name="cornerRadius" format="dimension" />
+    <attr name="icon" format="reference" />
+    <attr name="iconState" format="reference" />
+    <attr name="iconSize" format="dimension" />
+    <attr name="textViewLayer" format="enum">
+        <enum name="standard" value="0" />
+        <enum name="primary" value="1" />
+        <enum name="secondary" value="2" />
+    </attr>
+    <attr name="viewLayer" format="enum">
+        <enum name="standard" value="0" />
+        <enum name="primary" value="1" />
+        <enum name="secondary" value="2" />
+    </attr>
+
+    <declare-styleable name="SimpleImageView">
+        <attr name="drawable" />
+        <attr name="cornerRadius" />
+    </declare-styleable>
+
+    <declare-styleable name="OverlayTextView">
+        <attr name="textViewLayer" />
+    </declare-styleable>
+
+    <declare-styleable name="OverlayButton">
+        <attr name="icon" />
+        <attr name="iconSize" />
+        <attr name="viewLayer" />
+    </declare-styleable>
+
+    <declare-styleable name="OverlayBackgroundButton">
+        <attr name="icon" />
+        <attr name="iconSize" />
+    </declare-styleable>
+
+    <declare-styleable name="OverlayPillButton">
+        <attr name="icon" />
+        <attr name="iconSize" />
+        <attr name="cornerRadius" />
+    </declare-styleable>
+
+    <declare-styleable name="AnimatedVectorButton">
+        <attr name="icon" />
+        <attr name="iconSize" />
+    </declare-styleable>
+
+    <declare-styleable name="StateAnimatedVectorButton">
+        <attr name="icon" />
+        <attr name="iconState" />
+        <attr name="iconSize" />
+    </declare-styleable>
+
+    <declare-styleable name="OverlayHintView">
+        <attr name="icon" />
+        <attr name="iconSize" />
+    </declare-styleable>
+
+    <declare-styleable name="OverlaySlider">
+        <attr name="momentum" format="boolean" />
+        <attr name="resizeFactor" format="float" />
+        <attr name="overshoot" format="boolean" />
+        <attr name="sidePadding" format="dimension" />
+    </declare-styleable>
+</resources>

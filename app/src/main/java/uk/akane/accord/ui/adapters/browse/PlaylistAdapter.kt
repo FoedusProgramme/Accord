@@ -258,11 +258,11 @@ class PlaylistAdapter(
                 .putString(FAVORITE_PREFS_KEY, array.toString())
                 .apply()
         }
-    }
 
-    private fun buildSongKey(item: MediaItem): String {
-        val mediaId = item.mediaId
-        if (mediaId.isNotBlank()) return mediaId
-        return item.localConfiguration?.uri?.toString() ?: item.hashCode().toString()
+        fun buildSongKey(item: MediaItem): String {
+            val mediaId = item.mediaId
+            if (mediaId.isNotBlank()) return mediaId
+            return item.localConfiguration?.uri?.toString() ?: item.hashCode().toString()
+        }
     }
 }
