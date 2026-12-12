@@ -7,6 +7,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.MarginLayoutParams
 import android.widget.FrameLayout
+import android.widget.Toast
 import androidx.activity.BackEventCompat
 import androidx.activity.viewModels
 import androidx.activity.OnBackPressedCallback
@@ -20,7 +21,11 @@ import androidx.fragment.app.FragmentContainerView
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.card.MaterialCardView
 import com.google.android.material.shape.CornerFamily
-import kotlinx.coroutines.CoroutineScope
+import androidx.lifecycle.lifecycleScope
+import androidx.media3.common.MediaItem
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import uk.akane.accord.logic.player.AppleMusicFeatures
+import uk.akane.accord.logic.player.SmartMixes
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -54,7 +59,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var bottomNavigationView: BottomNavigationView
     private lateinit var floatingPanelLayout: FloatingPanelLayout
     private lateinit var shrinkContainerLayout: MaterialCardView
-    private lateinit var screenCorners: UiUtils.ScreenCorners
+    private var screenCorners: UiUtils.ScreenCorners = UiUtils.ScreenCorners(0f, 0f, 0f, 0f)
     lateinit var fragmentSwitcherView: FragmentSwitcherView
 
     private var bottomInset: Int = 0
@@ -248,7 +253,7 @@ class MainActivity : AppCompatActivity() {
                 v.paddingRight,
                 insets.bottom
             )
-            WindowInsetsCompat.CONSUMED
+            windowInsetsCompat
         }
 
     }
@@ -375,7 +380,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     fun updateLibrary(then: (() -> Unit)? = null) {
-        CoroutineScope(Dispatchers.Default).launch {
+        lifecycleScope.launch(Dispatchers.Default) {
             reader.refresh()
             withContext(Dispatchers.Main) {
                 then?.let { it() }
@@ -383,6 +388,127 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+
+
+    fun playSongs(
+        songs: List<MediaItem>,
+        startIndex: Int = 0,
+        shuffle: Boolean = false,
+        clearSmartSession: Boolean = true
+    ) {
+        if (songs.isEmpty()) return
+        val controller = getPlayer() ?: return
+        if (clearSmartSession) {
+            SmartMixes.session = null
+        }
+        val safeIndex = startIndex.coerceIn(0, songs.lastIndex)
+        controller.shuffleModeEnabled = shuffle
+        controller.setMediaItems(songs, safeIndex, 0L)
+        controller.prepare()
+        controller.play()
+    }
+
+    fun playSmartMix(
+        mix: AppleMusicFeatures.MadeForYouMix,
+        type: SmartMixes.SessionType,
+        key: String
+    ) {
+        if (mix.songs.isEmpty()) return
+        val session = SmartMixes.Session(type, key)
+        mix.songs.forEach { session.queuedIds.add(it.mediaId) }
+        SmartMixes.session = session
+        playSongs(mix.songs, 0, shuffle = false, clearSmartSession = false)
+    }
+
+    fun startDj(seed: MediaItem? = null) {
+        val allSongs = reader.songListFlow.value
+        if (allSongs.isEmpty()) return
+        val resolvedSeed = seed ?: getPlayer()?.currentMediaItem
+        val plan = SmartMixes.buildDjPlan(resolvedSeed, allSongs, length = 15)
+        if (plan.queue.isEmpty()) return
+        val session = SmartMixes.Session(SmartMixes.SessionType.DJ, SmartMixes.DJ_ID).apply {
+            plan.queue.forEach { queuedIds.add(it.mediaId) }
+            announcements.putAll(plan.announcements)
+        }
+        SmartMixes.session = session
+        val firstNote = plan.queue.firstOrNull()?.mediaId?.let { session.announcements.remove(it) }
+        if (!firstNote.isNullOrBlank()) {
+            Toast.makeText(this, firstNote, Toast.LENGTH_LONG).show()
+        }
+        playSongs(plan.queue, 0, shuffle = false, clearSmartSession = false)
+    }
+
+    fun playStationFromSeed(seed: MediaItem?) {
+        val allSongs = reader.songListFlow.value
+        val station = AppleMusicFeatures.buildStationQueue(seed, allSongs)
+        playSongs(station, 0, shuffle = false)
+    }
+
+    fun showSleepTimerDialog() {
+        val options = arrayOf(
+            "15 minutes",
+            "30 minutes",
+            "45 minutes",
+            "1 hour",
+            "End of current track",
+            "Turn off timer"
+        )
+        val remaining = AppleMusicFeatures.getSleepTimerRemainingMinutes()
+        val subtitle = when {
+            AppleMusicFeatures.sleepAtEndOfTrackFlow.value -> "Active: stops after current track"
+            remaining > 0 -> "Active: $remaining min remaining"
+            else -> "Pause playback automatically"
+        }
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Sleep Timer")
+            .setMessage(subtitle)
+            .setItems(options) { _, which ->
+                when (which) {
+                    0 -> AppleMusicFeatures.startSleepTimer(15) { getPlayer() }
+                    1 -> AppleMusicFeatures.startSleepTimer(30) { getPlayer() }
+                    2 -> AppleMusicFeatures.startSleepTimer(45) { getPlayer() }
+                    3 -> AppleMusicFeatures.startSleepTimer(60) { getPlayer() }
+                    4 -> AppleMusicFeatures.startSleepAtEndOfTrack()
+                    5 -> AppleMusicFeatures.cancelSleepTimer()
+                }
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
+
+    fun showAudioSettingsDialog() {
+        val speeds = floatArrayOf(0.75f, 1.0f, 1.25f, 1.5f)
+        val currentSpeed = AppleMusicFeatures.getPlaybackSpeed(this)
+        val soundCheck = AppleMusicFeatures.isSoundCheckEnabled(this)
+        val autoplay = AppleMusicFeatures.isAutoplayEnabled(this)
+        val items = arrayOf(
+            "Autoplay (Infinity): ${if (autoplay) "On" else "Off"}",
+            "Sound Check (Normalize): ${if (soundCheck) "On" else "Off"}",
+            "Playback Speed: ${currentSpeed}x",
+            "Sleep Timer"
+        )
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Audio & Playback")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> AppleMusicFeatures.setAutoplayEnabled(this, !autoplay)
+                    1 -> {
+                        val next = !soundCheck
+                        AppleMusicFeatures.setSoundCheckEnabled(this, next)
+                        getPlayer()?.volume = if (next) 0.85f else 1.0f
+                    }
+                    2 -> {
+                        val idx = speeds.indexOfFirst { it == currentSpeed }.let { if (it < 0) 1 else it }
+                        val nextSpeed = speeds[(idx + 1) % speeds.size]
+                        AppleMusicFeatures.setPlaybackSpeed(this, nextSpeed)
+                        getPlayer()?.setPlaybackSpeed(nextSpeed)
+                    }
+                    3 -> showSleepTimerDialog()
+                }
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
+    }
 
     inline val accord: Accord
         get() = application as Accord
@@ -394,6 +520,12 @@ class MainActivity : AppCompatActivity() {
      * getPlayer:
      *   Returns a media controller.
      */
+    fun collapsePlayerPanel() {
+        if (::floatingPanelLayout.isInitialized) {
+            floatingPanelLayout.collapse()
+        }
+    }
+
     fun getPlayer() = controllerViewModel.get()
 
     val controllerViewModel: MediaControllerViewModel by viewModels()

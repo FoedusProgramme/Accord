@@ -261,4 +261,15 @@
     <string name="add_music">Add Music</string>
     <string name="suggested_songs">Suggested Songs</string>
     <string name="preview_and_add_to_playlist">Preview and add to playlist</string>
+    <string name="home_top_picks_subtitle">Curated from your library</string>
+    <string name="home_made_for_you">Made for You</string>
+    <string name="home_recently_played">Recently Played</string>
+    <string name="home_recently_added">Recently Added</string>
+    <string name="home_heavy_rotation">Heavy Rotation</string>
+    <string name="home_greeting_morning">Good Morning</string>
+    <string name="home_greeting_afternoon">Good Afternoon</string>
+    <string name="home_greeting_evening">Good Evening</string>
+    <string name="home_refresh_library">Refresh Library</string>
+    <string name="search_cancel">Cancel</string>
+    <string name="search_empty_results">No results found</string>
 </resources>

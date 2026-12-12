@@ -45,12 +45,14 @@ import uk.akane.libphonograph.items.EXTRA_ARTIST_ID
 import uk.akane.libphonograph.items.EXTRA_AUTHOR
 import uk.akane.libphonograph.items.EXTRA_CD_TRACK_NUMBER
 import uk.akane.libphonograph.items.EXTRA_MODIFIED_DATE
+import uk.akane.libphonograph.items.EXTRA_PATH
 import uk.akane.libphonograph.items.addDate
 import uk.akane.libphonograph.items.albumId
 import uk.akane.libphonograph.items.albumYear
 import uk.akane.libphonograph.items.artistId
 import uk.akane.libphonograph.items.author
 import uk.akane.libphonograph.items.cdTrackNumber
+import uk.akane.libphonograph.items.filePath
 import uk.akane.libphonograph.items.modifiedDate
 import java.nio.charset.StandardCharsets
 
@@ -137,8 +139,9 @@ class LastPlayedManager(
                     b.writeStringSafe(it.mediaMetadata.author)
                     b.writeLong(it.mediaMetadata.durationMs)
                     b.writeLong(it.mediaMetadata.modifiedDate)
-                    b.writeStringSafe(it.mediaMetadata.cdTrackNumber)
-                    b.writeLong(it.mediaMetadata.albumYear)
+                    b.writeStringSafe(it.mediaMetadata.cdTrackNumber?.toString())
+                    b.writeLong(it.mediaMetadata.albumYear?.toLong())
+                    b.writeStringSafe(it.mediaMetadata.filePath)
                     b.toString()
                 })
             prefs.edit {
@@ -241,6 +244,7 @@ class LastPlayedManager(
                             val modifiedDate = b.readLong()
                             val cdTrackNumber = b.readStringSafe()
                             val albumYear = b.readLong()
+                            val filePath = b.readStringSafe()
                             MediaItem.Builder()
                                 .setUri(uri)
                                 .setMediaId(mediaId!!)
@@ -277,12 +281,17 @@ class LastPlayedManager(
                                                 putLong(EXTRA_ALBUM_ID, albumId)
                                             }
                                             if (albumYear != null) {
-                                                putLong(EXTRA_ALBUM_YEAR, albumYear)
+                                                putInt(EXTRA_ALBUM_YEAR, albumYear.toInt())
                                             }
-                                            putString(EXTRA_CD_TRACK_NUMBER, cdTrackNumber)
+                                            cdTrackNumber?.toIntOrNull()?.let {
+                                                putInt(EXTRA_CD_TRACK_NUMBER, it)
+                                            }
                                             putString(EXTRA_AUTHOR, author)
                                             if (modifiedDate != null) {
                                                 putLong(EXTRA_MODIFIED_DATE, modifiedDate)
+                                            }
+                                            if (!filePath.isNullOrBlank()) {
+                                                putString(EXTRA_PATH, filePath)
                                             }
                                         })
                                         .build()

@@ -29,6 +29,7 @@ class BannerView @JvmOverloads constructor(
 ) : FrameLayout(context, attrs) {
 
     private var mediaPlayer: MediaPlayer? = null
+    private var videoSurface: Surface? = null
     private val textureView: TextureView = TextureView(context)
     private var videoResId: Int = 0
     private var placeholder: Drawable? = null
@@ -51,7 +52,7 @@ class BannerView @JvmOverloads constructor(
         textureView.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
             override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
                 if (videoResId != 0) {
-                    playVideo(videoResId, Surface(surface))
+                    playVideo(videoResId, surface)
                 }
             }
 
@@ -65,12 +66,18 @@ class BannerView @JvmOverloads constructor(
         }
     }
 
-    private fun playVideo(resId: Int, surface: Surface) {
+    private fun playVideo(resId: Int, surfaceTexture: SurfaceTexture) {
         releasePlayer()
+        val s = Surface(surfaceTexture)
+        if (!s.isValid) {
+            s.release()
+            return
+        }
+        videoSurface = s
         mediaPlayer = MediaPlayer().apply {
             val uri = "android.resource://${context.packageName}/$resId".toUri()
             setDataSource(context, uri)
-            setSurface(surface)
+            setSurface(s)
             isLooping = true
             setOnPreparedListener { start() }
             prepareAsync()
@@ -80,6 +87,8 @@ class BannerView @JvmOverloads constructor(
     private fun releasePlayer() {
         mediaPlayer?.release()
         mediaPlayer = null
+        videoSurface?.release()
+        videoSurface = null
     }
 
     private val clipPath = Path()
@@ -167,7 +176,6 @@ class BannerView @JvmOverloads constructor(
         if (mediaPlayer?.isPlaying != true) {
             drawPreview(canvas)
         }
-        drawPreview(canvas)
         super.dispatchDraw(canvas)
         drawDrawable(canvas)
         drawTitleText(canvas)
@@ -176,11 +184,13 @@ class BannerView @JvmOverloads constructor(
 
     private fun clipCanvas(canvas: Canvas) {
         canvas.clipPath(clipPath)
-        canvas.drawRect(
-            0F, measuredWidth.toFloat(),
-            measuredWidth.toFloat(), measuredHeight.toFloat(),
-            gradientPaint
-        )
+        if (::linearGradient.isInitialized) {
+            canvas.drawRect(
+                0F, measuredWidth.toFloat(),
+                measuredWidth.toFloat(), measuredHeight.toFloat(),
+                gradientPaint
+            )
+        }
     }
 
     private fun drawPreview(canvas: Canvas) {

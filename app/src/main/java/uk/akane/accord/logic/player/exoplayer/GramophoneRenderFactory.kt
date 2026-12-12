@@ -85,13 +85,11 @@ class GramophoneRenderFactory(
 
     override fun buildAudioSink(
         context: Context,
-        pcmEncodingRestrictionLifted: Boolean,
         enableFloatOutput: Boolean,
         enableAudioTrackPlaybackParams: Boolean
     ): AudioSink {
         val root = super.buildAudioSink(
             context,
-            pcmEncodingRestrictionLifted,
             enableFloatOutput,
             enableAudioTrackPlaybackParams
         )!! as DefaultAudioSink

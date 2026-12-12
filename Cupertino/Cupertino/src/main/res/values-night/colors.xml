@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="primaryOverlayShadeColor">#99FFFFFF</color>
+    <color name="secondaryOverlayShadeColor">#66FFFFFF</color>
+    <color name="overlayBackgroundColor">#33FFFFFF</color>
+    <color name="popupSurfaceColor">#2C2C2E</color>
+    <color name="popupTextColor">#FFFFFF</color>
+    <color name="popupDestructiveColor">#FF453A</color>
+    <color name="popupDividerColor">#26FFFFFF</color>
+</resources>

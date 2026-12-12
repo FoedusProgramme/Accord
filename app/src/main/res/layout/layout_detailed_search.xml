@@ -4,27 +4,52 @@
     android:id="@+id/detailed_search_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="vertical"
+    android:background="@color/surfaceColor"
     android:clickable="true"
-    android:focusable="true"
     android:clipChildren="false"
     android:clipToPadding="false"
-    android:background="@color/surfaceColor">
+    android:focusable="true"
+    android:orientation="vertical">
 
-    <include
-        android:id="@+id/search_bar_detail"
-        layout="@layout/layout_search_bar" />
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <FrameLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1">
+
+            <include
+                android:id="@+id/search_bar_detail"
+                layout="@layout/layout_search_bar" />
+        </FrameLayout>
+
+        <TextView
+            android:id="@+id/search_cancel_btn"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="22dp"
+            android:layout_marginBottom="15dp"
+            android:fontFamily="@font/inter_semibold"
+            android:paddingVertical="6dp"
+            android:text="@string/search_cancel"
+            android:textColor="@color/accentColor"
+            android:textSize="16sp" />
+    </LinearLayout>
 
     <!-- Tab Navigation -->
     <com.google.android.material.card.MaterialCardView
         android:id="@+id/tab_container"
         android:layout_width="match_parent"
         android:layout_height="38dp"
-        app:cardBackgroundColor="@color/tabContainerColor"
         android:layout_marginStart="22dp"
         android:layout_marginEnd="22dp"
         android:layout_marginBottom="16dp"
         android:padding="4dp"
+        app:cardBackgroundColor="@color/tabContainerColor"
         app:cardCornerRadius="12dp"
         app:cardElevation="0dp"
         app:cardPreventCornerOverlap="false"
@@ -41,10 +66,10 @@
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_gravity="start"
+                android:layout_margin="3dp"
                 android:outlineAmbientShadowColor="@color/searchTabShadowAmbientColor"
                 android:outlineSpotShadowColor="@color/searchTabShadowColor"
                 app:cardBackgroundColor="@color/tabSelectedColor"
-                android:layout_margin="3dp"
                 app:cardCornerRadius="10dp"
                 app:cardElevation="4dp"
                 app:cardPreventCornerOverlap="false"
@@ -54,34 +79,34 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:elevation="6dp"
-                android:orientation="horizontal"
-                android:gravity="center_vertical">
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
 
                 <TextView
                     android:id="@+id/tab_apple_music"
                     android:layout_width="0dp"
                     android:layout_height="match_parent"
                     android:layout_weight="1"
-                    android:text="Apple Music"
-                    android:textSize="13sp"
-                    android:textColor="@color/onSurfaceColor"
                     android:fontFamily="@font/inter_semibold"
-                    android:includeFontPadding="false"
                     android:gravity="center"
-                    android:paddingVertical="0dp" />
+                    android:includeFontPadding="false"
+                    android:paddingVertical="0dp"
+                    android:text="All"
+                    android:textColor="@color/onSurfaceColor"
+                    android:textSize="13sp" />
 
                 <TextView
                     android:id="@+id/tab_library"
                     android:layout_width="0dp"
                     android:layout_height="match_parent"
                     android:layout_weight="1"
-                    android:text="Library"
-                    android:textSize="13sp"
-                    android:textColor="@color/onSurfaceColorInactive"
                     android:fontFamily="@font/inter_semibold"
-                    android:includeFontPadding="false"
                     android:gravity="center"
-                    android:paddingVertical="0dp" />
+                    android:includeFontPadding="false"
+                    android:paddingVertical="0dp"
+                    android:text="Library"
+                    android:textColor="@color/onSurfaceColorInactive"
+                    android:textSize="13sp" />
 
             </LinearLayout>
 
@@ -89,11 +114,8 @@
 
     </com.google.android.material.card.MaterialCardView>
 
-    <View
-        android:layout_width="match_parent"
-        android:layout_height="12dp" />
-
     <LinearLayout
+        android:id="@+id/recent_header_row"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginStart="24dp"
@@ -125,30 +147,39 @@
     </LinearLayout>
 
     <View
+        android:id="@+id/recent_header_divider"
         android:layout_width="match_parent"
         android:layout_height="0.5dp"
-        android:layout_marginTop="8dp"
-        android:layout_marginBottom="8dp"
         android:layout_marginStart="24dp"
+        android:layout_marginTop="8dp"
         android:layout_marginEnd="24dp"
+        android:layout_marginBottom="8dp"
         android:background="@color/bottomNavigationDividerColor" />
 
-
-    <!-- Content Area -->
-    <LinearLayout
+    <FrameLayout
         android:id="@+id/content_container"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
-        android:orientation="vertical"
         android:background="@color/surfaceColor">
 
-        <include layout="@layout/layout_song_item" />
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/search_results_rv"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clipToPadding="false"
+            android:paddingBottom="120dp" />
 
-        <include layout="@layout/layout_song_item" />
-
-        <include layout="@layout/layout_song_item" />
-
-    </LinearLayout>
+        <TextView
+            android:id="@+id/empty_search_text"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:fontFamily="@font/inter_medium"
+            android:text="@string/search_empty_results"
+            android:textColor="@color/onSurfaceColorInactive"
+            android:textSize="16sp"
+            android:visibility="gone" />
+    </FrameLayout>
 
 </LinearLayout>

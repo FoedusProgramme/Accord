@@ -2,7 +2,6 @@ package uk.akane.accord.ui.components.lyrics
 
 import android.content.Context
 import android.os.Bundle
-import android.util.Log
 import android.view.View
 import androidx.core.view.doOnLayout
 import androidx.core.view.forEach
@@ -11,12 +10,14 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import uk.akane.accord.logic.player.SemanticLyrics
 import uk.akane.accord.ui.components.FadingVerticalEdgeLayout
 import uk.akane.accord.ui.components.scroll.ListenableNestedScrollView
 import kotlin.math.roundToInt
@@ -25,42 +26,47 @@ class LyricsViewModel(private val context: Context) {
     private val scope = CoroutineScope(Dispatchers.Main.immediate + SupervisorJob())
 
     private val lyrics = MutableStateFlow(Lyrics.Empty)
+    private var isSynced = false
+    private var scrollViewRef: ListenableNestedScrollView? = null
+    private var lyricsViewRef: LyricsView? = null
+    private var isUserScrolling = false
+    private var isLayoutFinished = false
+    private var currentActiveIndex = -1
+    private var syncJob: Job? = null
+    private var scrollListenerJob: Job? = null
+    private var positionProvider: (() -> Long)? = null
+    private var seekHandler: ((Long) -> Unit)? = null
 
-    private val sampleLyrics = Lyrics(
-        listOf(
-            LyricsLine(0, null, "For the puppets on TV", null),
-            LyricsLine(5_000, null, "There is comfort in the strings", null),
-            LyricsLine(10_000, null, "If you're gonna control me", null),
-            LyricsLine(15_000, null, "At least make it interesting theatrically", null),
-            LyricsLine(20_000, null, "How does it feel to be free?", null),
-            LyricsLine(25_000, null, "Why don't you ask yourself?", null),
-            LyricsLine(30_000, null, "The gate opened for me", null),
-            LyricsLine(35_000, null, "So I leaped", null),
-            LyricsLine(40_000, null, "Run and through this forest", null),
-            LyricsLine(45_000, null, "With an arrow from the brother sun", null),
-            LyricsLine(50_000, null, "Trees, weeds, leaves, and flowers", null),
-            LyricsLine(55_000, null, "Feel we the breathe of the four season", null),
-        )
-    )
-
-    fun onViewCreated(view: View, savedInstanceState: Bundle? = null) {
-        val lifecycle = (context as? LifecycleOwner)?.lifecycle
+    fun attach(
+        view: View,
+        positionProvider: () -> Long,
+        onSeek: (Long) -> Unit
+    ) {
+        this.positionProvider = positionProvider
+        this.seekHandler = onSeek
 
         val fadingEdgeLayout = view as FadingVerticalEdgeLayout
         val scrollView = fadingEdgeLayout.getChildAt(0) as ListenableNestedScrollView
         val lyricsView = scrollView.getChildAt(0) as LyricsView
+        scrollViewRef = scrollView
+        lyricsViewRef = lyricsView
 
-        var isUserScrolling = false
+        lyricsView.onLineClickListener = { timestamp ->
+            seekHandler?.invoke(timestamp)
+        }
 
-        scope.launch {
-            lifecycle?.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+        val lifecycle = (context as? LifecycleOwner)?.lifecycle
+        scrollListenerJob?.cancel()
+        scrollListenerJob = scope.launch {
+            lifecycle?.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 scrollView.collectUserAction(
                     onActionStart = {
                         scrollView.isVerticalScrollBarEnabled = true
-                        lyricsView.forEach { view ->
-                            view as LyricsLineView
-                            view.animations.cancelBlur()
-                            view.visibility = View.VISIBLE
+                        lyricsView.forEach { child ->
+                            (child as? LyricsLineView)?.let { lineView ->
+                                lineView.animations.cancelBlur()
+                                lineView.visibility = View.VISIBLE
+                            }
                         }
                         isUserScrolling = true
                     },
@@ -71,98 +77,167 @@ class LyricsViewModel(private val context: Context) {
             }
         }
 
-        fun updateCurrentIndex(index: Int) {
-            Log.d("TAG", "ci: $index")
-            if (!isUserScrolling) {
-                val currentLineChild = lyricsView.getChildAt(index) as LyricsLineView? ?: return
-                val currentOffset = scrollView.scrollY.toFloat()
-                val maxScrollOffset =
-                    (lyricsView.measuredHeight + lyricsView.contentPaddingTop - scrollView.measuredHeight).toFloat()
-                val targetOffset =
-                    currentLineChild.animations.getGlobalOffset().coerceAtMost(maxScrollOffset) -
-                            lyricsView.contentPaddingTop
-                Log.d("TAG", "co: $currentOffset, mso: $maxScrollOffset, to: $targetOffset")
-                val deltaOffset = targetOffset - currentOffset
+        renderLyrics()
+    }
 
-                scrollView.isVerticalScrollBarEnabled = false
-                scrollView.scrollTo(0, targetOffset.roundToInt())
+    fun onViewCreated(view: View, savedInstanceState: Bundle? = null) {
+        attach(view, positionProvider ?: { 0L }, seekHandler ?: {})
+    }
 
-                val scrollOffset = scrollView.scrollY.toFloat()
-                lyricsView.forEach { child: View ->
-                    child as LyricsLineView
-                    val targetTransitionY = child.textOffset + deltaOffset
-                    if (child.animations.checkIsInScreen(scrollOffset, targetTransitionY)) {
-                        child.textOffset = targetTransitionY
-                        child.animations.update(index)
-                        if (child.visibility != View.VISIBLE) {
-                            child.visibility = View.VISIBLE
-                        }
-                    } else {
-                        if (child.visibility != View.GONE) {
-                            child.visibility = View.GONE
-                        }
-                        child.animations.updateImmediately(index)
+    fun setSemanticLyrics(semanticLyrics: SemanticLyrics?) {
+        val converted = when (semanticLyrics) {
+            is SemanticLyrics.SyncedLyrics -> {
+                isSynced = true
+                val lines = semanticLyrics.text
+                    .filter { it.text.isNotBlank() }
+                    .map { line ->
+                        LyricsLine(
+                            timestamp = line.start.toLong(),
+                            agent = line.speaker?.name,
+                            text = line.text,
+                            background = null
+                        )
                     }
+                if (lines.isNotEmpty()) Lyrics(lines) else {
+                    isSynced = false
+                    Lyrics(listOf(LyricsLine(-1L, null, "No lyrics available", null)))
                 }
+            }
+            is SemanticLyrics.UnsyncedLyrics -> {
+                isSynced = false
+                val lines = semanticLyrics.unsyncedText
+                    .filter { it.first.isNotBlank() }
+                    .map { (lineText, speaker) ->
+                        LyricsLine(
+                            timestamp = -1L,
+                            agent = speaker?.name,
+                            text = lineText,
+                            background = null
+                        )
+                    }
+                if (lines.isNotEmpty()) Lyrics(lines) else {
+                    Lyrics(listOf(LyricsLine(-1L, null, "No lyrics available", null)))
+                }
+            }
+            null -> {
+                isSynced = false
+                Lyrics(listOf(LyricsLine(-1L, null, "No lyrics available", null)))
+            }
+        }
+        lyrics.value = converted
+        currentActiveIndex = -1
+        renderLyrics()
+    }
+
+    private fun renderLyrics() {
+        val scrollView = scrollViewRef ?: return
+        val lyricsView = lyricsViewRef ?: return
+        val currentLyrics = lyrics.value
+        isLayoutFinished = false
+
+        lyricsView.update(currentLyrics)
+        lyricsView.doOnLayout {
+            val initialIndex = if (isSynced) {
+                getCurrentLyricsLineIndex(positionProvider?.invoke() ?: 0L)
             } else {
-                lyricsView.forEach { child: View ->
-                    child as LyricsLineView
-                    child.textOffset = 0f
-                    child.animations.update(index, true)
+                0
+            }
+            val currentLineChild = lyricsView.getChildAt(initialIndex) as? LyricsLineView ?: return@doOnLayout
+            val maxScrollOffset =
+                (lyricsView.measuredHeight + lyricsView.contentPaddingTop - scrollView.measuredHeight)
+                    .toFloat()
+                    .coerceAtLeast(0f)
+            val targetOffset =
+                (currentLineChild.animations.getGlobalOffset() - lyricsView.contentPaddingTop)
+                    .coerceIn(0f, maxScrollOffset)
+
+            scrollView.isVerticalScrollBarEnabled = false
+            scrollView.scrollTo(0, targetOffset.roundToInt())
+
+            lyricsView.forEach { child ->
+                (child as? LyricsLineView)?.let { lineView ->
+                    lineView.animations.updateImmediately(initialIndex)
+                    lineView.visibility = View.VISIBLE
                 }
             }
+            currentActiveIndex = initialIndex
+            isLayoutFinished = true
         }
 
-        var isLayoutFinished = false
-        fun updateOnLayout() {
-            lyricsView.doOnLayout {
-                isLayoutFinished = false
+        startSyncLoopIfNeeded()
+    }
 
-                val index = 0
-
-                val currentLineChild = lyricsView.getChildAt(index) as? LyricsLineView ?: return@doOnLayout
-                val targetOffset = currentLineChild.animations.getGlobalOffset() - lyricsView.contentPaddingTop
-
-                scrollView.isVerticalScrollBarEnabled = false
-                scrollView.scrollTo(0, targetOffset.roundToInt())
-
-                lyricsView.forEach { child: View ->
-                    child as LyricsLineView
-                    child.animations.updateImmediately(index)
-                    child.visibility = View.VISIBLE
-                }
-
-                isLayoutFinished = true
-            }
-        }
-
-        lyrics.value = sampleLyrics
-        lyricsView.update(sampleLyrics)
-        updateOnLayout()
-
-        val timeOffset = 200L
-        scope.launch {
+    private fun startSyncLoopIfNeeded() {
+        syncJob?.cancel()
+        if (!isSynced) return
+        syncJob = scope.launch {
             while (isActive) {
-                val currentLyrics = lyrics.value
-                if (currentLyrics != Lyrics.Empty) {
-                    val totalLines = currentLyrics.lyrics.size
-                    for (index in 0 until totalLines) {
-                        if (!isLayoutFinished) break
-                        updateCurrentIndex(index)
-                        delay(5000L)
+                if (isLayoutFinished) {
+                    val pos = positionProvider?.invoke() ?: 0L
+                    val idx = getCurrentLyricsLineIndex(pos)
+                    if (idx != currentActiveIndex) {
+                        currentActiveIndex = idx
+                        updateCurrentIndex(idx)
                     }
                 }
-                delay(1000L)
+                delay(200L)
+            }
+        }
+    }
+
+    private fun updateCurrentIndex(index: Int) {
+        val scrollView = scrollViewRef ?: return
+        val lyricsView = lyricsViewRef ?: return
+        if (!isUserScrolling) {
+            val currentLineChild = lyricsView.getChildAt(index) as? LyricsLineView ?: return
+            val currentOffset = scrollView.scrollY.toFloat()
+            val maxScrollOffset =
+                (lyricsView.measuredHeight + lyricsView.contentPaddingTop - scrollView.measuredHeight)
+                    .toFloat()
+                    .coerceAtLeast(0f)
+            val targetOffset =
+                (currentLineChild.animations.getGlobalOffset() - lyricsView.contentPaddingTop)
+                    .coerceIn(0f, maxScrollOffset)
+            val deltaOffset = targetOffset - currentOffset
+
+            scrollView.isVerticalScrollBarEnabled = false
+            scrollView.scrollTo(0, targetOffset.roundToInt())
+
+            val scrollOffset = scrollView.scrollY.toFloat()
+            lyricsView.forEach { child: View ->
+                val lineView = child as? LyricsLineView ?: return@forEach
+                val targetTransitionY = lineView.textOffset + deltaOffset
+                if (lineView.animations.checkIsInScreen(scrollOffset, targetTransitionY)) {
+                    lineView.textOffset = targetTransitionY
+                    lineView.animations.update(index)
+                    if (lineView.visibility != View.VISIBLE) {
+                        lineView.visibility = View.VISIBLE
+                    }
+                } else {
+                    if (lineView.visibility != View.GONE) {
+                        lineView.visibility = View.GONE
+                    }
+                    lineView.animations.updateImmediately(index)
+                }
+            }
+        } else {
+            lyricsView.forEach { child: View ->
+                val lineView = child as? LyricsLineView ?: return@forEach
+                lineView.textOffset = 0f
+                lineView.animations.update(index, true)
             }
         }
     }
 
     fun release() {
+        syncJob?.cancel()
+        scrollListenerJob?.cancel()
         scope.cancel()
     }
 
     private fun getCurrentLyricsLineIndex(position: Long): Int {
         val currentLyrics = lyrics.value
+        if (currentLyrics.lyrics.isEmpty()) return 0
         val line = currentLyrics.lyrics.indexOfLast { it.timestamp <= position }
         return if (line != -1) line else 0
     }

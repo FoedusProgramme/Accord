@@ -8,6 +8,10 @@ import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 import uk.akane.accord.R
 import uk.akane.accord.ui.MainActivity
+import uk.akane.accord.ui.fragments.browse.AlbumsFragment
+import uk.akane.accord.ui.fragments.browse.ArtistsFragment
+import uk.akane.accord.ui.fragments.browse.GenresFragment
+import uk.akane.accord.ui.fragments.browse.PlaylistsFragment
 import uk.akane.accord.ui.fragments.browse.SongFragment
 
 class BrowseAdapter(
@@ -53,9 +57,13 @@ class BrowseAdapter(
         if (browseList[position] is BrowseListItem.SideAction) {
             holder.itemView.setOnClickListener {
                 activity.fragmentSwitcherView.addFragmentToCurrentStack(
-                    when((browseList[position] as BrowseListItem.SideAction).fragment) {
+                    when ((browseList[position] as BrowseListItem.SideAction).fragment) {
                         FragmentType.Song -> SongFragment()
-                        else -> throw IllegalArgumentException("Unknown fragment type!")
+                        FragmentType.Album -> AlbumsFragment()
+                        FragmentType.Artist -> ArtistsFragment()
+                        FragmentType.Genre -> GenresFragment()
+                        FragmentType.Playlist -> PlaylistsFragment()
+                        else -> SongFragment()
                     }
                 )
             }

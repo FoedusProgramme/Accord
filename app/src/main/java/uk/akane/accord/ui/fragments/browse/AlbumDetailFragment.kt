@@ -18,10 +18,15 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import coil3.load
 import coil3.request.crossfade
+import coil3.request.error
+import coil3.request.fallback
 import com.google.android.material.button.MaterialButton
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import uk.akane.accord.R
+import uk.akane.accord.logic.player.AudioFormatDetector
 import uk.akane.accord.ui.MainActivity
 import uk.akane.accord.ui.components.NavigationBar
 import uk.akane.cupertino.widget.navigation.SwitcherPostponeFragment
@@ -81,8 +86,8 @@ class AlbumDetailFragment : SwitcherPostponeFragment() {
             activity.fragmentSwitcherView.popBackTopFragmentIfExists()
         }
 
-        val albumTitle = requireArguments().getString(ARG_TITLE).orEmpty()
-        val albumArtist = requireArguments().getString(ARG_ARTIST).orEmpty()
+        val albumTitle = safeAlbum(requireArguments().getString(ARG_TITLE))
+        val albumArtist = safeArtist(requireArguments().getString(ARG_ARTIST))
         titleView.text = albumTitle
         artistView.text = albumArtist
         navigationBar.setTitle(albumTitle)
@@ -121,15 +126,24 @@ class AlbumDetailFragment : SwitcherPostponeFragment() {
         viewLifecycleOwner.lifecycleScope.launch {
             viewLifecycleOwner.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
                 activity.reader.songListFlow.collectLatest { songs ->
-                    val filtered = songs.filter { song ->
-                        safeAlbum(song.mediaMetadata.albumTitle?.toString()) == albumTitle &&
-                            safeArtist(song.mediaMetadata.artist?.toString()) == albumArtist
+                    val sameAlbum = songs.filter { song ->
+                        safeAlbum(song.mediaMetadata.albumTitle?.toString()) == albumTitle
                     }
+                    val artistMatched = sameAlbum.filter { song ->
+                        safeArtist(song.mediaMetadata.artist?.toString()) == albumArtist ||
+                            safeArtist(song.mediaMetadata.albumArtist?.toString()) == albumArtist
+                    }
+                    val filtered = artistMatched.ifEmpty { sameAlbum }
                     val sorted = filtered.sortedWith(
                         compareBy<MediaItem> { it.mediaMetadata.trackNumber ?: Int.MAX_VALUE }
                             .thenBy { it.mediaMetadata.title?.toString().orEmpty() }
                     )
-                    updateAlbumDetails(sorted)
+                    val badgeLabel = withContext(Dispatchers.IO) {
+                        sorted.firstOrNull()?.let { firstTrack ->
+                            AudioFormatDetector.inspectMediaItem(requireContext(), firstTrack)?.label
+                        }
+                    }
+                    updateAlbumDetails(sorted, badgeLabel)
                 }
             }
         }
@@ -139,16 +153,22 @@ class AlbumDetailFragment : SwitcherPostponeFragment() {
 
     override fun onHiddenChanged(hidden: Boolean) {
         super.onHiddenChanged(hidden)
-        navigationBar.onVisibilityChangedFromFragment(hidden)
+        if (::navigationBar.isInitialized) {
+            navigationBar.onVisibilityChangedFromFragment(hidden)
+        }
     }
 
-    private fun updateAlbumDetails(tracks: List<MediaItem>) {
+    private fun updateAlbumDetails(tracks: List<MediaItem>, audioBadgeLabel: String? = null) {
         currentTracks = tracks
         trackAdapter.submitList(tracks)
 
         val first = tracks.firstOrNull()
         if (first?.mediaMetadata?.artworkUri != null) {
-            headerArt.load(first.mediaMetadata.artworkUri) { crossfade(true) }
+            headerArt.load(first.mediaMetadata.artworkUri) {
+                crossfade(true)
+                error(R.drawable.default_cover)
+                fallback(R.drawable.default_cover)
+            }
         } else {
             headerArt.setImageResource(R.drawable.default_cover)
         }
@@ -157,7 +177,8 @@ class AlbumDetailFragment : SwitcherPostponeFragment() {
         val year = first?.mediaMetadata?.releaseYear?.takeIf { it > 0 }?.toString().orEmpty()
         val metaParts = listOfNotNull(
             genre.takeIf { it.isNotBlank() }?.uppercase(),
-            year.takeIf { it.isNotBlank() }
+            year.takeIf { it.isNotBlank() },
+            audioBadgeLabel?.takeIf { it.isNotBlank() }?.uppercase()
         )
         if (metaParts.isEmpty()) {
             metaView.visibility = View.GONE
