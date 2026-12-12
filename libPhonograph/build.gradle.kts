@@ -14,14 +14,14 @@ android {
     defaultConfig {
         testFixtures.enable = true
         minSdk = 21
-        consumerProguardFiles("libPhonograph/libPhonograph/consumer-rules.pro")
+        consumerProguardFiles("libPhonograph/consumer-rules.pro")
     }
 
     sourceSets {
         getByName("main") {
-            manifest.srcFile("libPhonograph/libPhonograph/src/main/AndroidManifest.xml")
-            java.setSrcDirs(listOf("libPhonograph/libPhonograph/src/main/java"))
-            res.setSrcDirs(listOf("libPhonograph/libPhonograph/src/main/res"))
+            manifest.srcFile("libPhonograph/src/main/AndroidManifest.xml")
+            java.setSrcDirs(listOf("libPhonograph/src/main/java"))
+            res.setSrcDirs(listOf("libPhonograph/src/main/res"))
         }
     }
 
@@ -30,7 +30,7 @@ android {
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
-                "libPhonograph/libPhonograph/proguard-rules.pro"
+                "libPhonograph/proguard-rules.pro"
             )
         }
     }

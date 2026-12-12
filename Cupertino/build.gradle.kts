@@ -11,14 +11,14 @@ android {
 
     defaultConfig {
         minSdk = 31
-        consumerProguardFiles("Cupertino/Cupertino/consumer-rules.pro")
+        consumerProguardFiles("Cupertino/consumer-rules.pro")
     }
 
     sourceSets {
         getByName("main") {
-            manifest.srcFile("Cupertino/Cupertino/src/main/AndroidManifest.xml")
-            java.setSrcDirs(listOf("Cupertino/Cupertino/src/main/java"))
-            res.setSrcDirs(listOf("Cupertino/Cupertino/src/main/res"))
+            manifest.srcFile("Cupertino/src/main/AndroidManifest.xml")
+            java.setSrcDirs(listOf("Cupertino/src/main/java"))
+            res.setSrcDirs(listOf("Cupertino/src/main/res"))
         }
     }
 
@@ -27,7 +27,7 @@ android {
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
-                "Cupertino/Cupertino/proguard-rules.pro"
+                "Cupertino/proguard-rules.pro"
             )
         }
     }
