@@ -142,6 +142,7 @@ class FullPlayer @JvmOverloads constructor(
 
     private var lyricsViewModel: LyricsViewModel? = null
     private var audioFormatJob: Job? = null
+    private var smartExtendJob: Job? = null
     private var currentFileBadge: AudioFormatDetector.AudioBadge? = null
     private var currentAudioBadge: AudioFormatDetector.AudioBadge? = null
     private var currentAudioFormats: AudioFormatDetector.AudioFormats? = null
@@ -1077,6 +1078,10 @@ class FullPlayer @JvmOverloads constructor(
                 audioQualityIconView.setImageResource(R.drawable.ic_badge_dolby)
                 audioQualityIconView.visibility = VISIBLE
             }
+            AudioFormatDetector.BadgeIcon.SURROUND -> {
+                audioQualityIconView.setImageResource(R.drawable.ic_badge_surround)
+                audioQualityIconView.visibility = VISIBLE
+            }
             AudioFormatDetector.BadgeIcon.NONE -> {
                 audioQualityIconView.visibility = GONE
             }
@@ -1106,20 +1111,40 @@ class FullPlayer @JvmOverloads constructor(
         val session = SmartMixes.session ?: return
         val controller = instance ?: return
 
+        // If the queue was replaced outside of playSongs(), the session is stale; drop it so a
+        // normal album/playlist doesn't get smart-mix tracks appended at the end.
+        if (controller.mediaItemCount == 0) return
+        if (session.queuedIds.isNotEmpty()) {
+            val currentIds = (0 until controller.mediaItemCount).map { controller.getMediaItemAt(it).mediaId }
+            if (currentIds.none { it in session.queuedIds }) {
+                SmartMixes.session = null
+                return
+            }
+        }
+
         val note = session.announcements.remove(mediaItem.mediaId)
         if (!note.isNullOrBlank()) {
             Toast.makeText(context, note, Toast.LENGTH_LONG).show()
         }
 
         val remaining = (controller.mediaItemCount - 1) - controller.currentMediaItemIndex
-        if (remaining <= 2) {
+        if (remaining <= 2 && smartExtendJob?.isActive != true) {
             val allSongs = activity.reader.songListFlow.value
             if (allSongs.isNotEmpty()) {
                 val currentQueue = (0 until controller.mediaItemCount).map { controller.getMediaItemAt(it) }
-                val more = SmartMixes.extendSession(session, currentQueue, allSongs, count = 6)
-                if (more.isNotEmpty()) {
-                    more.forEach { session.queuedIds.add(it.mediaId) }
-                    controller.addMediaItems(more)
+                smartExtendJob = activity.lifecycleScope.launch {
+                    val more = withContext(Dispatchers.Default) {
+                        SmartMixes.extendSession(session, currentQueue, allSongs, count = 6)
+                    }
+                    if (SmartMixes.session !== session) return@launch
+                    if (more.isEmpty()) return@launch
+                    val c = instance ?: return@launch
+                    val existingIds = (0 until c.mediaItemCount).map { c.getMediaItemAt(it).mediaId }.toSet()
+                    val fresh = more.filter { it.mediaId !in existingIds }
+                    if (fresh.isNotEmpty()) {
+                        fresh.forEach { session.queuedIds.add(it.mediaId) }
+                        c.addMediaItems(fresh)
+                    }
                 }
             }
         }

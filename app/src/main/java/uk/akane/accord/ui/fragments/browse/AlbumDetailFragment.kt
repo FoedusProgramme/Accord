@@ -109,6 +109,7 @@ class AlbumDetailFragment : SwitcherPostponeFragment() {
         playButton.setOnClickListener {
             val mediaController = activity.getPlayer() ?: return@setOnClickListener
             if (currentTracks.isEmpty()) return@setOnClickListener
+            activity.invalidateSmartSession()
             mediaController.setMediaItems(currentTracks, 0, C.TIME_UNSET)
             mediaController.prepare()
             mediaController.play()
@@ -118,6 +119,7 @@ class AlbumDetailFragment : SwitcherPostponeFragment() {
             val mediaController = activity.getPlayer() ?: return@setOnClickListener
             if (currentTracks.isEmpty()) return@setOnClickListener
             val shuffled = currentTracks.shuffled(Random(System.currentTimeMillis()))
+            activity.invalidateSmartSession()
             mediaController.setMediaItems(shuffled, 0, C.TIME_UNSET)
             mediaController.prepare()
             mediaController.play()
@@ -133,7 +135,14 @@ class AlbumDetailFragment : SwitcherPostponeFragment() {
                         safeArtist(song.mediaMetadata.artist?.toString()) == albumArtist ||
                             safeArtist(song.mediaMetadata.albumArtist?.toString()) == albumArtist
                     }
-                    val filtered = artistMatched.ifEmpty { sameAlbum }
+                    // Only fall back to tracks with no artist metadata at all; never merge
+                    // another artist's album that happens to share the same title.
+                    val filtered = artistMatched.ifEmpty {
+                        sameAlbum.filter { song ->
+                            song.mediaMetadata.artist.isNullOrBlank() &&
+                                song.mediaMetadata.albumArtist.isNullOrBlank()
+                        }
+                    }
                     val sorted = filtered.sortedWith(
                         compareBy<MediaItem> { it.mediaMetadata.trackNumber ?: Int.MAX_VALUE }
                             .thenBy { it.mediaMetadata.title?.toString().orEmpty() }
@@ -233,6 +242,7 @@ class AlbumDetailFragment : SwitcherPostponeFragment() {
             holder.itemView.setOnClickListener {
                 val mediaController = activity.getPlayer() ?: return@setOnClickListener
                 if (items.isEmpty()) return@setOnClickListener
+                activity.invalidateSmartSession()
                 mediaController.setMediaItems(items, position, C.TIME_UNSET)
                 mediaController.prepare()
                 mediaController.play()

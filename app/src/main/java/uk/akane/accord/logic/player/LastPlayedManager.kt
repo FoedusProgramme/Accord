@@ -68,6 +68,8 @@ class LastPlayedManager(
 
     var allowSavingState = true
     private val prefs by lazy { context.getSharedPreferences("LastPlayedManager", 0) }
+    // Serialized so overlapping save() calls are written in the order they were requested.
+    private val saveScope = CoroutineScope(Dispatchers.IO.limitedParallelism(1))
 
     private fun dumpPlaylist(): MediaItemsWithStartPosition {
         val items = mutableListOf<MediaItem>()
@@ -101,7 +103,7 @@ class LastPlayedManager(
             CircularShuffleOrder.Persistent(controller.exoPlayer.shuffleOrder as CircularShuffleOrder)
         else null
         val ended = controller.playbackState == Player.STATE_ENDED
-        CoroutineScope(Dispatchers.Default).launch {
+        saveScope.launch {
             if (BuildConfig.DEBUG) {
                 Log.d(
                     TAG, "saving playlist (${data.mediaItems.size} items, repeat $repeatMode, " +

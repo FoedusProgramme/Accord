@@ -83,6 +83,7 @@ class AlbumAdapter(
             val mediaController = mainActivity.getPlayer() ?: return@setOnClickListener
             if (latestSongList.isEmpty()) return@setOnClickListener
 
+            mainActivity.invalidateSmartSession()
             mediaController.setMediaItems(latestSongList, /* startIndex */ 0, C.TIME_UNSET)
             mediaController.prepare()
             mediaController.play()
@@ -93,6 +94,7 @@ class AlbumAdapter(
             if (latestSongList.isEmpty()) return@setOnClickListener
 
             val shuffled = latestSongList.shuffled(Random(System.currentTimeMillis()))
+            mainActivity.invalidateSmartSession()
             mediaController.setMediaItems(shuffled, /* startIndex */ 0, C.TIME_UNSET)
             mediaController.prepare()
             mediaController.play()

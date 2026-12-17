@@ -399,7 +399,7 @@ class MainActivity : AppCompatActivity() {
         if (songs.isEmpty()) return
         val controller = getPlayer() ?: return
         if (clearSmartSession) {
-            SmartMixes.session = null
+            invalidateSmartSession()
         }
         val safeIndex = startIndex.coerceIn(0, songs.lastIndex)
         controller.shuffleModeEnabled = shuffle
@@ -420,22 +420,31 @@ class MainActivity : AppCompatActivity() {
         playSongs(mix.songs, 0, shuffle = false, clearSmartSession = false)
     }
 
+    fun invalidateSmartSession() {
+        SmartMixes.session = null
+    }
+
     fun startDj(seed: MediaItem? = null) {
         val allSongs = reader.songListFlow.value
         if (allSongs.isEmpty()) return
         val resolvedSeed = seed ?: getPlayer()?.currentMediaItem
-        val plan = SmartMixes.buildDjPlan(resolvedSeed, allSongs, length = 15)
-        if (plan.queue.isEmpty()) return
-        val session = SmartMixes.Session(SmartMixes.SessionType.DJ, SmartMixes.DJ_ID).apply {
-            plan.queue.forEach { queuedIds.add(it.mediaId) }
-            announcements.putAll(plan.announcements)
+        // Planning is O(n^2) over the library, keep it off the main thread.
+        lifecycleScope.launch {
+            val plan = withContext(Dispatchers.Default) {
+                SmartMixes.buildDjPlan(resolvedSeed, allSongs, length = 15)
+            }
+            if (plan.queue.isEmpty()) return@launch
+            val session = SmartMixes.Session(SmartMixes.SessionType.DJ, SmartMixes.DJ_ID).apply {
+                plan.queue.forEach { queuedIds.add(it.mediaId) }
+                announcements.putAll(plan.announcements)
+            }
+            SmartMixes.session = session
+            val firstNote = plan.queue.firstOrNull()?.mediaId?.let { session.announcements.remove(it) }
+            if (!firstNote.isNullOrBlank()) {
+                Toast.makeText(this@MainActivity, firstNote, Toast.LENGTH_LONG).show()
+            }
+            playSongs(plan.queue, 0, shuffle = false, clearSmartSession = false)
         }
-        SmartMixes.session = session
-        val firstNote = plan.queue.firstOrNull()?.mediaId?.let { session.announcements.remove(it) }
-        if (!firstNote.isNullOrBlank()) {
-            Toast.makeText(this, firstNote, Toast.LENGTH_LONG).show()
-        }
-        playSongs(plan.queue, 0, shuffle = false, clearSmartSession = false)
     }
 
     fun playStationFromSeed(seed: MediaItem?) {

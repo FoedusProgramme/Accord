@@ -34,24 +34,31 @@ class QueuePreviewAdapter(
         private set
     
     private var diffJob: Job? = null
+    private val diffScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+    private var pendingItems: List<QueueItem>? = null
 
     interface DragStartListener {
         fun onStartDrag(viewHolder: RecyclerView.ViewHolder)
     }
 
     fun updateItems(newItems: List<QueueItem>) {
-        if (isDragging) return
-        
+        if (isDragging) {
+            pendingItems = newItems
+            return
+        }
+
+        // Snapshot both lists on the calling (main) thread; `items` is mutated only on main.
+        val oldList = items.toList()
+        val snapshot = newItems.toList()
         diffJob?.cancel()
-        diffJob = CoroutineScope(Dispatchers.Default).launch {
-            val oldList = items.toList()
-            val diffCallback = QueueDiffCallback(oldList, newItems)
+        diffJob = diffScope.launch {
+            val diffCallback = QueueDiffCallback(oldList, snapshot)
             val diffResult = DiffUtil.calculateDiff(diffCallback)
-            
+
             if (isActive) {
                 withContext(Dispatchers.Main) {
                     items.clear()
-                    items.addAll(newItems)
+                    items.addAll(snapshot)
                     diffResult.dispatchUpdatesTo(this@QueuePreviewAdapter)
                 }
             }
@@ -64,6 +71,16 @@ class QueuePreviewAdapter(
 
     fun onDragEnd() {
         isDragging = false
+        pendingItems?.let { pending ->
+            pendingItems = null
+            updateItems(pending)
+        }
+    }
+
+    override fun onDetachedFromRecyclerView(recyclerView: RecyclerView) {
+        super.onDetachedFromRecyclerView(recyclerView)
+        pendingItems = null
+        diffScope.cancel()
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {

@@ -30,7 +30,18 @@ object SmartMixes {
         val genreWeights: Map<String, Float>,
         val titleKeywords: List<String>,
         val minScore: Float = 1f
-    )
+    ) {
+        // Word-boundary patterns so short keywords ("ex", "over", "lie") don't match
+        // unrelated words such as "next", "overflow" or "believe".
+        private val titleKeywordPatterns: List<Regex> by lazy {
+            titleKeywords.map { kw ->
+                Regex("(?<![a-z0-9])${Regex.escape(kw)}(?![a-z0-9])")
+            }
+        }
+
+        fun matchesTitle(lowercaseTitle: String): Boolean =
+            titleKeywordPatterns.any { it.containsMatchIn(lowercaseTitle) }
+    }
 
     val MOODS: List<Mood> = listOf(
         Mood(
@@ -57,7 +68,7 @@ object SmartMixes {
             ),
             titleKeywords = listOf(
                 "not okay", "creep", "hate", "kill", "traitor", "hell", "scream", "black parade",
-                "what i've done", "bring me to life", "alone", "numb", "helena", "misery", "anghell",
+                "what i've done", "bring me to life", "alone", "numb", "helena", "misery", "angel",
                 "i don't love you", "pain", "monster", "bleed", "broken"
             )
         ),
@@ -70,7 +81,7 @@ object SmartMixes {
                 "without", "stitches", "all too well", "lie", "nothing", "glimpse of us", "backburner",
                 "the winner takes it all", "kalimutan", "past won't leave", "not the only one",
                 "never tell", "where's my love", "how to save a life", "september ends", "fake plastic",
-                "no surprises", "lose", "lost", "over", "ex", "break", "alone", "kill bill"
+                "no surprises", "lose", "lost", "over", "break", "alone", "kill bill"
             ),
             minScore = 0.8f
         ),
@@ -106,7 +117,7 @@ object SmartMixes {
         )
     )
 
-    private val moodById = MOODS.associateBy { it.id }
+    private val MOODS_BY_ID = MOODS.associateBy { it.id }
 
     // ---------------------------------------------------------------- features
 
@@ -157,8 +168,33 @@ object SmartMixes {
     }
 
     private fun isMusic(item: MediaItem): Boolean {
-        val d = item.mediaMetadata.durationMs ?: 0L
-        return d == 0L || d >= 45_000L
+        // Missing duration is treated as music (unknown), but an explicit 0 or very short
+        // duration is a voice note / jingle and is skipped.
+        val d = item.mediaMetadata.durationMs ?: return true
+        return d >= 45_000L
+    }
+
+    @Volatile
+    private var cachedSongs: List<MediaItem>? = null
+
+    @Volatile
+    private var cachedFeatures: List<Features>? = null
+
+    /**
+     * Feature extraction is relatively expensive (normalization, per-artist aggregation), so cache
+     * it for the current library list. Called from main and background threads.
+     */
+    @Synchronized
+    fun featuresFor(allSongs: List<MediaItem>): List<Features> {
+        val songs = cachedSongs
+        val features = cachedFeatures
+        if (songs != null && features != null && (songs === allSongs || songs == allSongs)) {
+            return features
+        }
+        val computed = extractFeatures(allSongs)
+        cachedSongs = allSongs
+        cachedFeatures = computed
+        return computed
     }
 
     fun extractFeatures(allSongs: List<MediaItem>): List<Features> {
@@ -183,7 +219,7 @@ object SmartMixes {
                 val mood = MOODS[i]
                 var score = 0f
                 genres.forEach { g -> score += mood.genreWeights[g] ?: 0f }
-                mood.titleKeywords.forEach { kw -> if (title.contains(kw)) score += 0.9f }
+                if (mood.matchesTitle(title)) score += 0.9f
                 score
             }
             Features(
@@ -280,7 +316,7 @@ object SmartMixes {
     }
 
     fun buildMoodMixes(allSongs: List<MediaItem>, limit: Int = 30): List<AppleMusicFeatures.MadeForYouMix> {
-        val features = extractFeatures(allSongs)
+        val features = featuresFor(allSongs)
         if (features.isEmpty()) return emptyList()
         val mixes = ArrayList<AppleMusicFeatures.MadeForYouMix>()
 
@@ -344,7 +380,7 @@ object SmartMixes {
         segmentLength: Int = 5,
         random: Random = Random(System.nanoTime())
     ): DjPlan {
-        val features = extractFeatures(allSongs)
+        val features = featuresFor(allSongs)
         if (features.isEmpty()) return DjPlan(emptyList(), emptyMap())
         val byId = features.associateBy { it.item.mediaId }
         val used = exclude.toMutableSet()
@@ -411,15 +447,15 @@ object SmartMixes {
         return "DJ · Switching it up with $vibe — ${describe(f)}"
     }
 
-    fun moodById(id: String): Mood? = moodById[id]
+    fun moodById(id: String): Mood? = MOODS_BY_ID[id]
 
     // ---------------------------------------------------------------- live session
 
     enum class SessionType { MOOD, GENRE, DJ }
 
     class Session(val type: SessionType, val key: String) {
-        val queuedIds = LinkedHashSet<String>()
-        val announcements = HashMap<String, String>()
+        val queuedIds = java.util.Collections.synchronizedSet(LinkedHashSet<String>())
+        val announcements = java.util.concurrent.ConcurrentHashMap<String, String>()
     }
 
     @Volatile
@@ -449,7 +485,7 @@ object SmartMixes {
                 plan.queue
             }
             SessionType.MOOD, SessionType.GENRE -> {
-                val features = extractFeatures(allSongs)
+                val features = featuresFor(allSongs)
                 val pool = if (session.type == SessionType.MOOD) {
                     moodById(session.key)?.let { moodCandidates(features, it) }.orEmpty()
                 } else {

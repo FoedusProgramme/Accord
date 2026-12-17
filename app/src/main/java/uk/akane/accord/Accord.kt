@@ -79,7 +79,6 @@ class Accord : Application(), SingletonImageLoader.Factory {
 
     override fun newImageLoader(context: PlatformContext): ImageLoader {
         return ImageLoader.Builder(context)
-            .diskCache(null)
             .components {
                 add(Fetcher.Factory { data, options, _ ->
                     if (data !is Uri) return@Factory null

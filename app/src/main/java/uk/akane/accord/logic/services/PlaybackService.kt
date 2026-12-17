@@ -1069,7 +1069,7 @@ class PlaybackService : MediaLibraryService(), MediaSessionService.Listener,
     }
 
     override fun onPlayerError(error: PlaybackException) {
-        // TODO
+        Log.e(TAG, "Playback error: ${error.errorCodeName} (${error.errorCode})", error)
     }
 
     override fun onDeviceInfoChanged(deviceInfo: DeviceInfo) {

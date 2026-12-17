@@ -114,6 +114,7 @@ class ArtistDetailFragment : SwitcherPostponeFragment() {
         playButton.setOnClickListener {
             val mediaController = activity.getPlayer() ?: return@setOnClickListener
             if (currentTracks.isEmpty()) return@setOnClickListener
+            activity.invalidateSmartSession()
             mediaController.setMediaItems(currentTracks, 0, C.TIME_UNSET)
             mediaController.prepare()
             mediaController.play()
@@ -251,6 +252,7 @@ class ArtistDetailFragment : SwitcherPostponeFragment() {
             holder.itemView.setOnClickListener {
                 val mediaController = activity.getPlayer() ?: return@setOnClickListener
                 if (items.isEmpty()) return@setOnClickListener
+                activity.invalidateSmartSession()
                 mediaController.setMediaItems(items, position, C.TIME_UNSET)
                 mediaController.prepare()
                 mediaController.play()

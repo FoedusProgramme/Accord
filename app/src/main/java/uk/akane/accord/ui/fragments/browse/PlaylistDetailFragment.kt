@@ -529,6 +529,7 @@ class PlaylistDetailFragment : SwitcherPostponeFragment() {
             holder.itemView.setOnClickListener {
                 val mediaController = activity.getPlayer() ?: return@setOnClickListener
                 if (currentList.isEmpty() || position !in currentList.indices) return@setOnClickListener
+                activity.invalidateSmartSession()
                 mediaController.setMediaItems(currentList, position, C.TIME_UNSET)
                 mediaController.prepare()
                 mediaController.play()

@@ -33,6 +33,7 @@ import uk.akane.libphonograph.items.addDate
 import uk.akane.libphonograph.items.albumId
 import uk.akane.libphonograph.manipulator.PlaylistSerializer
 import java.io.File
+import java.util.Locale
 
 data class SimpleReaderResult(
     val songList: List<MediaItem> = emptyList(),
@@ -70,8 +71,21 @@ object SimpleReader {
 
     private fun isRecordingPath(parentPath: String): Boolean {
         if (parentPath.isEmpty()) return false
-        return parentPath.split(File.separatorChar).any { segment ->
-            segment.isNotEmpty() && segment.lowercase() in RECORDING_DIR_NAMES
+        val segments = parentPath.split(File.separatorChar)
+            .filter { it.isNotEmpty() }
+            .map { it.lowercase(Locale.ROOT) }
+        // Anything organized under a Music folder is user music; rely on MediaStore's
+        // IS_RECORDING flag (API 31+) there instead of guessing from folder names.
+        if ("music" in segments) return false
+        return segments.any { it in RECORDING_DIR_NAMES }
+    }
+
+    private fun isBlackListed(parentPath: String, blackListSet: Set<String>): Boolean {
+        if (parentPath.isEmpty()) return false
+        return blackListSet.any { raw ->
+            val blocked = raw.trimEnd(File.separatorChar)
+            blocked.isNotEmpty() &&
+                (parentPath == blocked || parentPath.startsWith(blocked + File.separatorChar))
         }
     }
 
@@ -181,7 +195,7 @@ object SimpleReader {
                     }
                     val file = File(path)
                     val parentPath = file.parent ?: ""
-                    if (isRecordingPath(parentPath) || blackListSet.any { parentPath.startsWith(it) }) {
+                    if (isRecordingPath(parentPath) || isBlackListed(parentPath, blackListSet)) {
                         continue
                     }
 

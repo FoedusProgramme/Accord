@@ -329,7 +329,7 @@ object AudioFormatDetector {
         val btCodecInfo: BtCodecInfo?
     ) {
         fun prettyToString(context: Context): String? {
-            if (downstreamFormat == null || audioSinkInputFormat == null || audioTrackInfo == null)
+            if (downstreamFormat == null || audioSinkInputFormat == null)
                 return null
             // TODO localization and handle nulls in data nicely
             return StringBuilder().apply {
@@ -341,11 +341,14 @@ object AudioFormatDetector {
                 append("== Audio sink input format ==\n")
                 prettyPrintFormat(context, audioSinkInputFormat)
                 append("\n")
-                if (audioTrackInfo.size == 1) {
+                val tracks = audioTrackInfo
+                if (tracks.isNullOrEmpty()) {
+                    append("(audio track info not available)\n\n")
+                } else if (tracks.size == 1) {
                     append("== Audio track format ==\n")
-                    prettyPrintAudioTrackInfo(context, audioTrackInfo.first())
+                    prettyPrintAudioTrackInfo(context, tracks.first())
                 } else {
-                    audioTrackInfo.forEachIndexed { i, it ->
+                    tracks.forEachIndexed { i, it ->
                         append("== Audio track format [$i] ==\n")
                         prettyPrintAudioTrackInfo(context, it)
                         append("\n")
@@ -735,7 +738,8 @@ object AudioFormatDetector {
     enum class BadgeIcon {
         NONE,
         LOSSLESS,
-        DOLBY
+        DOLBY,
+        SURROUND
     }
 
     data class AudioBadge(
@@ -810,18 +814,20 @@ object AudioFormatDetector {
         fallbackBadge: AudioBadge? = null
     ): AudioBadge? {
         if (info == null) return fallbackBadge
-        val bitDepth = info.bitDepth ?: fallbackBadge?.bitDepth
-        val sampleRate = info.sampleRate ?: fallbackBadge?.sampleRateHz
+        // Prefer the exact source-format values parsed from the file header (fallbackBadge) and
+        // use the same values both for tier classification and for display so the badge can never
+        // disagree with the quality tier.
+        val bitDepth = fallbackBadge?.bitDepth ?: info.bitDepth
+        val sampleRate = fallbackBadge?.sampleRateHz ?: info.sampleRate
         val channels = info.sourceChannels ?: fallbackBadge?.channels
         val bitrateKbps = info.bitrate?.let { (it / 1000L).toInt() }?.takeIf { it > 0 }
             ?: fallbackBadge?.bitrateKbps
         val codec = prettyCodecName(info.mimeType, fallbackBadge?.codecName)
         val lossless = info.isLossless ?: fallbackBadge?.isLossless ?: false
 
-        // Re-evaluate Hi-Res vs Lossless if fallback header parser knew exact native bit depth (e.g. 16-bit vs 24-bit FLAC)
         val effectiveQuality = determineQualityTier(
             sampleRate = sampleRate,
-            bitDepth = fallbackBadge?.bitDepth ?: info.bitDepth,
+            bitDepth = bitDepth,
             isLossless = lossless,
             mimeType = info.mimeType
         )
@@ -832,24 +838,24 @@ object AudioFormatDetector {
             SpatialFormat.DOLBY_TRUEHD -> Triple("Dolby TrueHD", BadgeIcon.DOLBY, true)
             SpatialFormat.DOLBY_AC3,
             SpatialFormat.DOLBY_EAC3 -> Triple("Dolby Audio", BadgeIcon.DOLBY, true)
-            SpatialFormat.DTS_UHD -> Triple("DTS:X", BadgeIcon.DOLBY, true)
-            SpatialFormat.DTS_HD -> Triple("DTS-HD", BadgeIcon.DOLBY, true)
+            SpatialFormat.DTS_UHD -> Triple("DTS:X", BadgeIcon.SURROUND, true)
+            SpatialFormat.DTS_HD -> Triple("DTS-HD", BadgeIcon.SURROUND, true)
             SpatialFormat.DTS,
-            SpatialFormat.DTS_EXPRESS -> Triple("DTS", BadgeIcon.DOLBY, true)
+            SpatialFormat.DTS_EXPRESS -> Triple("DTS", BadgeIcon.SURROUND, true)
             SpatialFormat.SURROUND_7_1 -> Triple(
                 if (lossless) "7.1 Lossless" else "7.1 Surround",
-                if (lossless) BadgeIcon.LOSSLESS else BadgeIcon.DOLBY,
+                if (lossless) BadgeIcon.LOSSLESS else BadgeIcon.SURROUND,
                 true
             )
             SpatialFormat.SURROUND_6_1 -> Triple(
                 if (lossless) "6.1 Lossless" else "6.1 Surround",
-                if (lossless) BadgeIcon.LOSSLESS else BadgeIcon.DOLBY,
+                if (lossless) BadgeIcon.LOSSLESS else BadgeIcon.SURROUND,
                 true
             )
             SpatialFormat.SURROUND_5_1,
             SpatialFormat.SURROUND_5_0 -> Triple(
                 if (lossless) "5.1 Lossless" else "5.1 Surround",
-                if (lossless) BadgeIcon.LOSSLESS else BadgeIcon.DOLBY,
+                if (lossless) BadgeIcon.LOSSLESS else BadgeIcon.SURROUND,
                 true
             )
             SpatialFormat.QUAD -> Triple(
@@ -870,7 +876,7 @@ object AudioFormatDetector {
             icon = icon,
             codecName = codec,
             sampleRateHz = sampleRate,
-            bitDepth = fallbackBadge?.bitDepth ?: bitDepth,
+            bitDepth = bitDepth,
             channels = channels,
             bitrateKbps = bitrateKbps,
             isLossless = lossless,
@@ -932,8 +938,9 @@ object AudioFormatDetector {
                     break
                 }
             }
-        } catch (_: Throwable) {
+        } catch (e: Exception) {
             // Fall back to extension & MediaMetadataRetriever bitrate below
+            Log.w("AudioFormatDetector", "Failed to inspect ${mediaItem.mediaId}", e)
         } finally {
             runCatching { extractor.release() }
         }
@@ -972,13 +979,13 @@ object AudioFormatDetector {
             isDolbyAtmos -> Triple("Dolby Atmos", BadgeIcon.DOLBY, true)
             isDolbyTrueHd -> Triple("Dolby TrueHD", BadgeIcon.DOLBY, true)
             isDolbyAudio -> Triple("Dolby Audio", BadgeIcon.DOLBY, true)
-            isDtsX -> Triple("DTS:X", BadgeIcon.DOLBY, true)
-            isDtsHd -> Triple("DTS-HD", BadgeIcon.DOLBY, true)
-            isDts -> Triple("DTS", BadgeIcon.DOLBY, true)
+            isDtsX -> Triple("DTS:X", BadgeIcon.SURROUND, true)
+            isDtsHd -> Triple("DTS-HD", BadgeIcon.SURROUND, true)
+            isDts -> Triple("DTS", BadgeIcon.SURROUND, true)
             channels != null && channels >= 6 -> Triple(
                 if (isLossless) "${if (channels >= 8) "7.1" else "5.1"} Lossless"
                 else "${if (channels >= 8) "7.1" else "5.1"} Surround",
-                if (isLossless) BadgeIcon.LOSSLESS else BadgeIcon.DOLBY,
+                if (isLossless) BadgeIcon.LOSSLESS else BadgeIcon.SURROUND,
                 true
             )
             isDsd || quality == AudioQuality.HIRES -> Triple("Hi-Res Lossless", BadgeIcon.LOSSLESS, false)
@@ -1074,7 +1081,9 @@ object AudioFormatDetector {
                     ((id3[7].toInt() and 0x7F) shl 14) or
                     ((id3[8].toInt() and 0x7F) shl 7) or
                     (id3[9].toInt() and 0x7F)
-                offset = 10L + size
+                // ID3v2.4 footer flag: the tag size excludes the 10-byte footer.
+                val footerSize = if ((id3[5].toInt() and 0x10) != 0) 10L else 0L
+                offset = 10L + size + footerSize
             }
             raf.seek(offset)
             val header = ByteArray(8)
@@ -1100,7 +1109,7 @@ object AudioFormatDetector {
                 Triple(sampleRate, channels, bps)
             } else null
         }
-    }.getOrNull()
+    }.onFailure { Log.w("AudioFormatDetector", "Audio header parse failed", it) }.getOrNull()
 
     /**
      * Parses RIFF/WAVE fmt chunk to extract exact (sampleRateHz, channels, bitsPerSample).
@@ -1138,5 +1147,5 @@ object AudioFormatDetector {
             }
             null
         }
-    }.getOrNull()
+    }.onFailure { Log.w("AudioFormatDetector", "Audio header parse failed", it) }.getOrNull()
 }

@@ -97,9 +97,11 @@ class SongAdapter(
 
                 holder.itemView.setOnClickListener {
                     if (songList.isEmpty()) return@setOnClickListener
-                    val startIndex = songList.indexOf(item.mediaItem).coerceAtLeast(0)
+                    val startIndex = songList.indexOf(item.mediaItem)
+                    if (startIndex < 0) return@setOnClickListener
                     val mediaController = mainActivity.getPlayer()
                     mediaController?.apply {
+                        mainActivity.invalidateSmartSession()
                         setMediaItems(
                             songList,
                             startIndex,
@@ -129,6 +131,7 @@ class SongAdapter(
             val mediaController = mainActivity.getPlayer() ?: return@setOnClickListener
             if (songList.isEmpty()) return@setOnClickListener
 
+            mainActivity.invalidateSmartSession()
             mediaController.setMediaItems(songList, /* startIndex */ 0, C.TIME_UNSET)
             mediaController.prepare()
             mediaController.play()
@@ -139,6 +142,7 @@ class SongAdapter(
             if (songList.isEmpty()) return@setOnClickListener
 
             val shuffled = songList.shuffled(Random(System.currentTimeMillis()))
+            mainActivity.invalidateSmartSession()
             mediaController.setMediaItems(shuffled, /* startIndex */ 0, C.TIME_UNSET)
             mediaController.prepare()
             mediaController.play()

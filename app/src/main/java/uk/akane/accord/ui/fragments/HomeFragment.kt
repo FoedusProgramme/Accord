@@ -15,8 +15,10 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.button.MaterialButton
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import uk.akane.accord.R
 import uk.akane.accord.logic.player.AppleMusicFeatures
 import uk.akane.accord.logic.player.SmartMixes
@@ -171,7 +173,10 @@ class HomeFragment : Fragment() {
                     emptyLibraryCard.visibility = if (hasSongs) View.GONE else View.VISIBLE
 
                     val mixes = if (hasSongs) {
-                        AppleMusicFeatures.buildMadeForYouMixes(requireContext(), songs)
+                        val appContext = requireContext().applicationContext
+                        withContext(Dispatchers.Default) {
+                            AppleMusicFeatures.buildMadeForYouMixes(appContext, songs)
+                        }
                     } else emptyList()
                     mixAdapter.submitList(mixes)
                     madeForYouHeader.visibility = if (mixes.isNotEmpty()) View.VISIBLE else View.GONE
